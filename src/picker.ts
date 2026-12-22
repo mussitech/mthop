@@ -14,7 +14,7 @@ const SHOW_CURSOR = '\u001b[?25h\u001b[?7h'
 export function pick(
   input: KeyboardInput,
   output: NodeJS.WritableStream,
-  title: string,
+  title: string[],
   rows: string[],
 ): Promise<number | undefined> {
   let selected = 0
@@ -28,8 +28,10 @@ export function pick(
     })
     const more = rows.length > VISIBLE_ROWS ? ` (${selected + 1} of ${rows.length})` : ''
     erase()
-    output.write([title, ...lines, `up/down, enter to choose, esc to cancel${more}`, ''].join('\n'))
-    drawnLines = lines.length + 2
+    output.write(
+      [...title, ...lines, `up/down, enter to choose, esc to cancel${more}`, ''].join('\n'),
+    )
+    drawnLines = title.length + lines.length + 1
   }
   const erase = () => {
     if (drawnLines > 0) output.write(`\u001b[${drawnLines}A\r\u001b[J`)

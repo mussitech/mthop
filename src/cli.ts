@@ -4,7 +4,7 @@ import { homedir } from 'node:os'
 import { basename, join } from 'node:path'
 import { text as readAll } from 'node:stream/consumers'
 import { parseArgs } from 'node:util'
-import { type Account, findAccounts, pickAccount, requireTool } from './accounts.ts'
+import { type Account, findAccounts, isClaudeHome, pickAccount, requireTool } from './accounts.ts'
 import { Bus, EVERYONE, type Message, TERMINAL } from './bus.ts'
 import { readConfig, writeConfig } from './config.ts'
 import { UserError } from './errors.ts'
@@ -146,17 +146,68 @@ async function runCommand(args: string[]): Promise<number> {
   const [account, ...prompt] = positionals
   if (!account) throw new UserError('Choose an account: mthop run <account>. See "mthop accounts".')
   const bus = openBus()
-  const ended = await run(bus, {
-    account: pickAccount(accounts(), account),
-    project: values.project,
-    name: values.name,
-    agent: values.agent,
-    replace: values.new,
+  const chosen = pickAccount(accounts(), account)
+  const shared = {
     dangerous: values.dangerous,
     prompt: prompt.join(' ') || undefined,
     extraArgs,
+  }
+  let replace = values.new
+  if (values.name && !replace && !bus.isOnline(values.name) && bus.hasConversation(values.name)) {
+    const choice = await askAboutTakenName(bus, values.name, chosen, values.agent)
+    if (choice === 'cancel') return CANCELLED_EXIT_CODE
+    if (choice === 'continue') {
+      const ended = await resume(bus, values.name, accounts(), chosen.name, shared)
+      return await followHandoffs(bus, ended)
+    }
+    replace = choice === 'replace'
+  }
+  const ended = await run(bus, {
+    ...shared,
+    agent: values.agent,
+    account: chosen,
+    project: values.project,
+    name: values.name,
+    replace,
   })
   return await followHandoffs(bus, ended)
+}
+
+/**
+ * Lets the user continue the conversation that a name already has, or start over. Without a
+ * terminal to ask in, `run` refuses the name and says what to type.
+ */
+async function askAboutTakenName(
+  bus: Bus,
+  name: string,
+  account: Account,
+  agent: string | undefined,
+): Promise<'continue' | 'replace' | 'cancel' | 'refuse'> {
+  const terminal = openTerminal()
+  const saved = bus.peers().find((peer) => peer.name === name)
+  if (!terminal || !saved) return 'refuse'
+  const details = [saved.account, saved.agent && `agent ${saved.agent}`, ago(saved.usedAt)]
+  const title = [
+    `"${name}" already has a conversation (${details.filter(Boolean).join(', ')})`,
+    ...(saved.lastText ? [`Last: ${saved.lastText.slice(0, 70)}`] : []),
+  ]
+  // Claude Code keeps a conversation's agent when it resumes it, whatever --agent says.
+  const otherAgent = (agent ?? null) !== saved.agent
+  const keeps = otherAgent ? ` with ${saved.agent ? `agent ${saved.agent}` : 'no agent'}` : ''
+  const moves =
+    account.name === saved.account ? '' : ` on ${account.name}, which receives its whole history`
+  const starts = otherAgent && agent ? ` with agent ${agent}` : ''
+  const restart = {
+    value: 'replace',
+    label: `Start a new one${starts}, and leave the old one in its history`,
+  } as const
+  const proceed = { value: 'continue', label: `Continue it${keeps}${moves}` } as const
+  // A conversation only opens in the tool it was made with.
+  const sameTool = accounts().find(({ name }) => name === saved.account)?.tool === account.tool
+  const choices = !sameTool ? [restart] : starts ? [restart, proceed] : [proceed, restart]
+  const labels = choices.map(({ label }) => label)
+  const index = await pick(terminal.input, terminal.output, title, labels)
+  return (index === undefined ? undefined : choices[index]?.value) ?? 'cancel'
 }
 
 async function resumeCommand(args: string[]): Promise<number> {
@@ -260,7 +311,7 @@ async function chooseSession(bus: Bus, all: boolean): Promise<string | undefined
     ]),
   ).split('\n')
   const title = all ? 'Reopen a session:' : `Reopen a session of ${oneLine(basename(here))}:`
-  const index = await pick(process.stdin, process.stdout, title, rows)
+  const index = await pick(process.stdin, process.stdout, [title], rows)
   return index === undefined ? undefined : closed[index]?.name
 }
 
@@ -317,9 +368,13 @@ async function addCommand(args: string[]): Promise<number> {
   requireTool('claude')
   const config = readConfig(dataDirectory())
   const account = prepareAccount(name, values.dir, homedir(), config.accounts)
+  const isNew = !config.accounts[account.name] && !isClaudeHome(account.home)
   const added = { ...config.accounts, [account.name]: account.home }
   writeConfig(dataDirectory(), { ...config, accounts: added })
   print(`Added ${account.name} (${oneLine(account.home)}).`)
+  if (isNew) {
+    print('It starts empty: plugins, settings, agents and skills of other accounts are not copied.')
+  }
   return await signIn(account, await isSignedIn(account))
 }
 

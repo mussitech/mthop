@@ -155,12 +155,13 @@ test('add creates a profile, signs in, and the account is ready to use', (t) => 
   const added = cli('add', 'home')
   assert.equal(added.status, 0, added.stderr)
   assert.match(added.stdout, /Start a session: mthop run claude-home/)
+  assert.match(added.stdout, /It starts empty/)
   assert.equal(statSync(join(home, '.claude-home')).mode & 0o777, 0o700)
   assert.match(cli('accounts').stdout, /claude-home +claude +yes/)
 
   const again = cli('add', 'home')
   assert.equal(again.status, 0)
-  assert.doesNotMatch(again.stdout, /Signing in/)
+  assert.doesNotMatch(again.stdout, /Signing in|starts empty/)
 })
 
 test('add keeps an account whose sign-in was cancelled, so login can finish it', (t) => {

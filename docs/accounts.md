@@ -8,6 +8,10 @@ separate Claude Code profile in `~/.claude-work`, the way
 sign-in. A new account starts with its own empty settings, agents and skills. To sign in again:
 `mthop login work`.
 
+A new account starts empty. Claude Code keeps plugins, settings, agents and skills per account, and mthop
+does not copy them. To install a plugin in one: `CLAUDE_CONFIG_DIR=~/.claude-work claude plugin install <plugin>`
+(add its marketplace first, with `claude plugin marketplace add`).
+
 Accounts you add are kept in `~/.mthop/config.json`. For a profile that lives elsewhere, use
 `mthop add work --dir <path>`. To forget one, delete its line there; its files are not touched.
 
@@ -55,8 +59,9 @@ mthop puts the copy in the other profile before that question, so it stays there
 
 - Without `--on`, `resume` continues on the same account.
 - It works between accounts of the same tool. A Claude Code conversation cannot be opened in agy.
-- A name holds one conversation. `mthop run` will not reuse the name unless you add `--new`; the older
-  conversation is then only in the tool's own history.
+- A name holds one conversation. When you `mthop run` a name that has one, it asks whether to continue it
+  or to start a new one. A conversation keeps its agent: to change the agent, start a new one. `--new` starts a new one without asking.
+  The older conversation is then only in the tool's own history.
 
 ## When a session stops at a limit
 

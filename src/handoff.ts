@@ -46,6 +46,6 @@ export async function offerHandoff(
     return undefined
   }
   const rows = targets.map((target) => `Continue on ${target}, which receives its whole history`)
-  const choice = await pick(terminal.input, terminal.output, title, [...rows, 'Not now'])
+  const choice = await pick(terminal.input, terminal.output, [title], [...rows, 'Not now'])
   return choice === undefined ? undefined : targets[choice]
 }

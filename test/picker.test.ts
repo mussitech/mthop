@@ -14,7 +14,7 @@ async function choose(...keys: string[]) {
     setRawMode: (mode: boolean) => modes.push(mode),
   })
   const output = new PassThrough()
-  const choice = pick(input, output, 'Title', ['one', 'two', 'three'])
+  const choice = pick(input, output, ['Title'], ['one', 'two', 'three'])
   for (const key of keys) input.push(key)
   const index = await choice
   assert.deepEqual(modes, [true, false])

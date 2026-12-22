@@ -1,6 +1,6 @@
 {
   "name": "mthop",
-  "version": "0.1.0",
+  "version": "0.1.1",
   "description": "Let coding agents on one machine message each other, across tools and accounts. Local only.",
   "keywords": [
     "claude-code",
