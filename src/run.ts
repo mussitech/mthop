@@ -3,7 +3,7 @@ import { realpathSync, statSync } from 'node:fs'
 import { constants, homedir } from 'node:os'
 import { basename, join, resolve } from 'node:path'
 import { type Account, accountEnvironment, pickAccount, requireTool } from './accounts.ts'
-import type { Bus, Session } from './bus.ts'
+import { type Bus, type Session, toName } from './bus.ts'
 import { UserError } from './errors.ts'
 import { agyArgs } from './tools/agy.ts'
 import { claudeArgs } from './tools/claude.ts'
@@ -38,10 +38,7 @@ function resolveProject(project: string): string {
 
 /** `<project>-<account>`, with a number when that name is already taken. */
 export function defaultName(bus: Bus, directory: string, account: string): string {
-  const base = `${basename(directory)}-${account}`
-    .replace(/[^a-z0-9._-]+/gi, '-')
-    .replace(/^[^a-z0-9]+/i, '')
-    .slice(0, 60)
+  const base = toName(`${basename(directory)}-${account}`, 60)
   let name = base
   for (let count = 2; bus.isOnline(name) || bus.hasConversation(name); count++)
     name = `${base}-${count}`
@@ -124,8 +121,9 @@ async function start(
     MTHOP_SESSION: session.name,
     MTHOP_LAUNCHER: String(session.pid),
   })
-  bus.end(session.name, session.pid)
-  return { name: session.name, ...result }
+  const name = bus.running(session.name, session.pid)?.name ?? session.name
+  bus.end(name, session.pid)
+  return { name, ...result }
 }
 
 function warnAboutSharedCredentials(account: Account): void {

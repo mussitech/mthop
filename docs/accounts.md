@@ -44,6 +44,17 @@ mthop run claude -n api -- --resume <id>      # a certain one
 It keeps its history. After that, `mthop resume api` is enough. For agy, use `-- --conversation <id>`
 in the second form.
 
+## Rename a session
+
+In an open Claude Code session, type `/rename web`. The bus follows with your next prompt. Spaces and
+accents are replaced, so `/rename My API` becomes `My-API`. If another session has the name, mthop says so
+and puts the old title back.
+
+For agy, open or closed, and for closed Claude Code sessions: `mthop rename api web`. agy's own `/rename`
+does not reach the bus, because agy also makes up titles and does not say which ones are yours.
+
+The conversation, the history and the messages waiting for it move to the new name.
+
 ## Continue on another account
 
 Started something on your personal account that belongs to work? Close the session and move it:

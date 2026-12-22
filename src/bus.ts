@@ -172,6 +172,17 @@ export function assertValidName(name: string): void {
   }
 }
 
+/** The closest valid session name to some text, or an empty string when nothing is left of it. */
+export function toName(text: string, maxLength = 64): string {
+  return text
+    .normalize('NFD')
+    .replace(/\p{M}/gu, '')
+    .replace(/[^a-z0-9._-]+/gi, '-')
+    .replace(/^[^a-z0-9]+/i, '')
+    .slice(0, maxLength)
+    .replace(/-+$/, '')
+}
+
 /** The shared mailbox: one SQLite file that every session on the machine opens directly. */
 export class Bus {
   readonly #db: DatabaseSync
@@ -232,6 +243,35 @@ export class Bus {
     this.#db
       .prepare('UPDATE sessions SET pid = 0, listener_pid = NULL WHERE name = ? AND pid = ?')
       .run(name, pid)
+  }
+
+  /** Gives a session another name, and moves its messages along so that replies still arrive. */
+  rename(from: string, to: string): void {
+    assertValidName(to)
+    this.#transaction(() => {
+      this.session(from)
+      if (from === to) return
+      if (this.isOnline(to) || this.hasConversation(to)) {
+        throw new UserError(`There is already a session named "${to}".`)
+      }
+      this.#db.prepare('DELETE FROM sessions WHERE name = ?').run(to)
+      this.#db.prepare('UPDATE sessions SET name = ? WHERE name = ?').run(to, from)
+      this.#db.prepare('UPDATE messages SET sender = ? WHERE sender = ?').run(to, from)
+      this.#db.prepare('UPDATE messages SET recipient = ? WHERE recipient = ?').run(to, from)
+    })
+  }
+
+  /**
+   * The session that launcher `pid` is running, known as `name` when it started. It may have been
+   * renamed since. Undefined once it ended.
+   */
+  running(name: string, pid: number): Session | undefined {
+    const row = this.#get(
+      'SELECT * FROM sessions WHERE pid = ? ORDER BY name = ? DESC LIMIT 1',
+      pid,
+      name,
+    )
+    return row && isRunning(row) ? toSession(row) : undefined
   }
 
   /** Notes that the session stopped at a limit, and tells those waiting for its reply. */

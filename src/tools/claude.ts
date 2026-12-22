@@ -9,7 +9,8 @@ const ONE_YEAR_SECONDS = 365 * 24 * 60 * 60
 /**
  * A background hook waits for messages and exits with code 2, which makes Claude
  * Code start a turn even when the session is idle. It is armed at the start and
- * again after each turn. Another one notes when a limit stopped the session. See https://code.claude.com/docs/en/hooks
+ * again after each turn. Others note when a limit stopped the session, and when `/rename` gave it
+ * another name. See https://code.claude.com/docs/en/hooks
  */
 function wakeHooks(): object {
   const hook = {
@@ -21,6 +22,7 @@ function wakeHooks(): object {
   return {
     SessionStart: waiting,
     Stop: waiting,
+    UserPromptSubmit: [{ hooks: [hook] }],
     StopFailure: [{ matcher: 'rate_limit', hooks: [hook] }],
   }
 }

@@ -67,7 +67,12 @@ test('run starts Claude on the chosen account and returns its exit code', (t) =>
   const settings = JSON.parse(report.args[report.args.indexOf('--settings') + 1] ?? '') as {
     hooks: object
   }
-  assert.deepEqual(Object.keys(settings.hooks), ['SessionStart', 'Stop', 'StopFailure'])
+  assert.deepEqual(Object.keys(settings.hooks), [
+    'SessionStart',
+    'Stop',
+    'UserPromptSubmit',
+    'StopFailure',
+  ])
 })
 
 test('run never skips permissions unasked, and does not leak another account', (t) => {
@@ -253,6 +258,52 @@ async function until(condition: () => boolean): Promise<void> {
   }
 }
 
+test('/rename in Claude Code renames the session on the bus', (t) => {
+  // This stand-in submits a prompt with each title in turn, then lists the sessions as seen inside.
+  const { cli, project } = machine(
+    t,
+    `const { spawnSync } = require('node:child_process')
+    const cli = (args, input) => spawnSync(process.execPath, [${JSON.stringify(CLI)}, ...args], { input, encoding: 'utf8' })
+    if (process.argv.includes('taken')) process.exit()
+    for (const session_title of ['api', 'Minha API', 'taken'])
+      console.log(cli(['hook'], JSON.stringify({ hook_event_name: 'UserPromptSubmit', session_title })).stdout.trim() || 'nothing')
+    console.log(cli(['peers']).stdout)
+    console.log(cli(['send', 'Minha-API', 'x']).stderr)`,
+  )
+  cli('run', 'claude', '-p', project, '-n', 'taken')
+  const bus = new DatabaseSync(join(project, '..', 'bus', 'bus.db'))
+  bus.exec("UPDATE sessions SET conversation = 'c'")
+  bus.close()
+
+  const { stdout, stderr } = cli('run', 'claude', '-p', project, '-n', 'api')
+  assert.equal(stderr, '')
+  const [same, renamed, refused] = stdout.split('\n')
+  assert.equal(same, 'nothing')
+  assert.match(renamed ?? '', /Your name on mthop is now .*Minha-API/)
+  assert.match(refused ?? '', /already a session named .*"sessionTitle":"Minha-API"/)
+  assert.match(stdout, /Minha-API \(you\) +online/)
+  assert.match(stdout, /cannot message itself/)
+  assert.match(cli('peers').stdout, /^Minha-API +offline/m)
+})
+
+test('rename works on closed sessions, and on open ones only for agy', async (t) => {
+  const { cli, env, project } = machine(t, 'setTimeout(() => {}, 60_000)')
+  for (const [account, name] of [
+    ['claude', 'one'],
+    ['agy', 'two'],
+  ] as const) {
+    const session = spawn(process.execPath, [CLI, 'run', account, '-p', project, '-n', name], {
+      env,
+    })
+    t.after(() => session.kill())
+    while (!cli('peers').stdout.includes(name)) await sleep(50)
+  }
+  assert.match(cli('rename', 'one', 'uno').stderr, /type \/rename uno there/)
+  assert.equal(cli('rename', 'two', 'dos').status, 0)
+  assert.match(cli('peers').stdout, /^dos +online/m)
+  assert.match(cli('rename', 'nobody', 'x').stderr, /No session named/)
+})
+
 test('an agent cannot start sessions, switch accounts or sign in', (t) => {
   const { env, project } = machine(t, REPORT)
   const inside = { ...env, MTHOP_SESSION: 'api' }
@@ -262,6 +313,7 @@ test('an agent cannot start sessions, switch accounts or sign in', (t) => {
     ['add', 'other'],
     ['login', 'claude'],
     ['handoff', 'work', 'claude'],
+    ['rename', 'api', 'web'],
   ]) {
     const result = spawnSync(process.execPath, [CLI, ...args], { env: inside, encoding: 'utf8' })
     assert.equal(result.status, 1)
