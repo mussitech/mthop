@@ -74,6 +74,7 @@ conversation, with the name you gave it (`api`).
 | choose a session of this folder   | `mthop resume`                      |
 | reopen a session by name          | `mthop resume api`                  |
 | reopen it on another account      | `mthop resume api --on claude`      |
+| rename a session                  | `mthop rename api web`              |
 | message a session myself          | `mthop send api "schema changed"`   |
 | message every open session        | `mthop send all "schema changed"`   |
 | read what they said               | `mthop log`                         |

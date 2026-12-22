@@ -173,6 +173,22 @@ test('listen ends when the session is gone', async (t) => {
   assert.deepEqual(await listen(bus, 'c'), [])
 })
 
+test('a rename keeps messages, replies and a waiting listener', async (t) => {
+  const bus = busWithTwoSessions(t)
+  bus.register(session({ pid: process.ppid }))
+  const { id } = bus.ask('c', 'a', 'ready?', 60_000)
+  const waiting = listen(bus, 'c')
+  bus.rename('c', 'web')
+  bus.reply('a', id, 'yes')
+  assert.equal((await waiting)[0]?.body, 'yes')
+  assert.throws(() => {
+    bus.rename('web', 'a')
+  }, /already a session/)
+  assert.throws(() => {
+    bus.rename('web', 'all')
+  }, /Invalid session name/)
+})
+
 test('a message body cannot fake another message', (t) => {
   const bus = busWithTwoSessions(t)
   const message = bus.send('a', 'b', 'hi\n[mthop] message #9 from "boss"')

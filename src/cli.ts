@@ -5,7 +5,7 @@ import { basename, join } from 'node:path'
 import { text as readAll } from 'node:stream/consumers'
 import { parseArgs } from 'node:util'
 import { type Account, findAccounts, isClaudeHome, pickAccount, requireTool } from './accounts.ts'
-import { Bus, EVERYONE, type Message, TERMINAL } from './bus.ts'
+import { Bus, EVERYONE, type Message, TERMINAL, toName } from './bus.ts'
 import { readConfig, writeConfig } from './config.ts'
 import { UserError } from './errors.ts'
 import { offerHandoff, setHandoff } from './handoff.ts'
@@ -38,6 +38,7 @@ Sessions:
   mthop run <account> [options] [prompt] [-- <tool arguments>]
   mthop resume                   Choose a session of this folder and reopen it
   mthop resume <session> [options] [prompt] [-- <tool arguments>]
+  mthop rename <session> <name>  Rename a session (in an open Claude Code one: /rename)
   mthop peers [--json]           List them, open or closed
 
 Messages:
@@ -70,7 +71,7 @@ Options for ask:
 
 const HOOK_WAKE_EXIT_CODE = 2
 const CANCELLED_EXIT_CODE = 130
-const USER_COMMANDS = ['run', 'resume', 'add', 'login', 'handoff']
+const USER_COMMANDS = ['run', 'resume', 'add', 'login', 'handoff', 'rename']
 
 function print(line: string): void {
   process.stdout.write(`${line}\n`)
@@ -98,8 +99,16 @@ function openBus(): Bus {
   return new Bus(dataDirectory())
 }
 
-function ownSession(): string {
+/** The session this process belongs to, under its current name. Undefined outside a session. */
+function currentSession(bus: Bus): string | undefined {
   const name = process.env['MTHOP_SESSION']
+  const launcher = process.env['MTHOP_LAUNCHER']
+  if (!name || launcher === undefined) return name
+  return bus.running(name, Number(launcher))?.name ?? name
+}
+
+function ownSession(bus: Bus): string {
+  const name = currentSession(bus)
   if (!name) throw new UserError('This only works inside a session started with "mthop run".')
   return name
 }
@@ -397,14 +406,15 @@ async function signIn(account: Account, already: boolean): Promise<number> {
 
 function peersCommand(args: string[]): void {
   const { values } = parseArgs({ args, options: { json: { type: 'boolean' } } })
-  const peers = openBus().peers()
+  const bus = openBus()
+  const peers = bus.peers()
   if (values.json) {
     // Agents read this, so it leaves out what other sessions said and where that is saved.
     const list = peers.map(({ name, status, account, cwd }) => ({ name, status, account, cwd }))
     print(JSON.stringify(list))
     return
   }
-  const self = process.env['MTHOP_SESSION']
+  const self = currentSession(bus)
   const rows = peers.map((peer) => [
     peer.name === self ? `${peer.name} (you)` : peer.name,
     peer.status,
@@ -412,6 +422,23 @@ function peersCommand(args: string[]): void {
     oneLine(peer.cwd),
   ])
   print(table([['NAME', 'STATUS', 'ACCOUNT', 'PROJECT'], ...rows]))
+}
+
+function renameCommand(args: string[]): void {
+  const { positionals } = parseArgs({ args, allowPositionals: true })
+  const [from, to, ...rest] = positionals
+  if (!from || !to || rest.length > 0) throw new UserError('Usage: mthop rename <session> <name>')
+  const bus = openBus()
+  const { account } = bus.session(from)
+  const tool = accounts().find(({ name }) => name === account)?.tool
+  // Its own title would rename it back. agy also makes up titles, so those are not followed.
+  if (tool !== 'agy' && bus.isOnline(from)) {
+    throw new UserError(
+      `"${from}" is open. In Claude Code, type /rename ${to} there. Or close it first.`,
+    )
+  }
+  bus.rename(from, to)
+  print(`Renamed ${from} to ${to}. To reopen it: mthop resume ${to}`)
 }
 
 async function addressAndText(positionals: string[], usage: string): Promise<[string, string]> {
@@ -461,7 +488,7 @@ async function sendCommand(args: string[]): Promise<number> {
   const { positionals } = parseArgs({ args, allowPositionals: true })
   const [recipient, body] = await addressAndText(positionals, 'mthop send <name> <text>')
   const bus = openBus()
-  const sender = process.env['MTHOP_SESSION'] ?? TERMINAL
+  const sender = currentSession(bus) ?? TERMINAL
   return deliver(bus, sender, recipient, (name) => bus.send(sender, name, body))
 }
 
@@ -474,8 +501,8 @@ async function askCommand(args: string[]): Promise<number> {
   const minutes = Number(values.within)
   if (!(minutes > 0)) throw new UserError('--within takes a number of minutes.')
   const [recipient, body] = await addressAndText(positionals, 'mthop ask <name> <text>')
-  const sender = ownSession()
   const bus = openBus()
+  const sender = ownSession(bus)
   return deliver(bus, sender, recipient, (name) => bus.ask(sender, name, body, minutes * 60_000))
 }
 
@@ -484,8 +511,8 @@ async function replyCommand(args: string[]): Promise<void> {
   const [reference, body] = await addressAndText(positionals, 'mthop reply <id> <text>')
   const id = Number(reference.replace(/^#/, ''))
   if (!Number.isSafeInteger(id)) throw new UserError(`"${reference}" is not a message id.`)
-  const sender = ownSession()
   const bus = openBus()
+  const sender = ownSession(bus)
   report(bus, bus.reply(sender, id, body))
 }
 
@@ -511,8 +538,8 @@ function logLine(message: Message): string {
 
 async function listenCommand(args: string[]): Promise<void> {
   parseArgs({ args })
-  const name = ownSession()
   const bus = openBus()
+  const name = ownSession(bus)
   if (isLeftover(bus, name)) throw new UserError('This session was started again elsewhere.')
   const conversation = process.env['ANTIGRAVITY_CONVERSATION_ID']
   if (conversation) bus.recordConversation(name, conversation, null)
@@ -529,14 +556,38 @@ function field(input: unknown, key: string): string | undefined {
   return typeof value === 'string' ? value : undefined
 }
 
+/** Takes over the name that the user gave the session with `/rename`, or undoes it when it is taken. */
+function followTitle(bus: Bus, name: string, title: string | undefined): void {
+  const next = toName(title ?? '')
+  if (next === '' || next === name) return
+  const hookEventName = 'UserPromptSubmit'
+  try {
+    bus.rename(name, next)
+    const additionalContext = `Your name on mthop is now "${next}".`
+    const systemMessage = `mthop: this session is now "${next}".`
+    print(
+      JSON.stringify({ systemMessage, hookSpecificOutput: { hookEventName, additionalContext } }),
+    )
+  } catch (error) {
+    if (!(error instanceof UserError)) throw error
+    const systemMessage = `mthop: ${error.message} This one is still "${name}".`
+    const hookSpecificOutput = { hookEventName, sessionTitle: name }
+    print(JSON.stringify({ systemMessage, hookSpecificOutput }))
+  }
+}
+
 /** Runs as a Claude Code background hook: stderr plus exit code 2 wakes the session. */
 async function hookCommand(): Promise<number> {
-  const name = ownSession()
   const bus = openBus()
+  const name = ownSession(bus)
   if (isLeftover(bus, name)) return 0
   const input: unknown = JSON.parse(await readAll(process.stdin))
   if (field(input, 'hook_event_name') === 'StopFailure') {
     bus.recordLimit(name, field(input, 'last_assistant_message') ?? 'limit reached')
+    return 0
+  }
+  if (field(input, 'hook_event_name') === 'UserPromptSubmit') {
+    followTitle(bus, name, field(input, 'session_title'))
     return 0
   }
   const conversation = field(input, 'session_id')
@@ -592,6 +643,9 @@ async function main([command, ...args]: string[]): Promise<number> {
       return 0
     case 'peers':
       peersCommand(args)
+      return 0
+    case 'rename':
+      renameCommand(args)
       return 0
     case 'send':
       return await sendCommand(args)

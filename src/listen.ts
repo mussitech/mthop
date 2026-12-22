@@ -9,12 +9,15 @@ const POLL_MS = 100
  */
 export async function listen(bus: Bus, name: string): Promise<Message[]> {
   if (!bus.startListening(name, process.pid)) return []
-  while (bus.isOnline(name)) {
-    bus.remind(name)
+  const { pid } = bus.session(name)
+  for (;;) {
+    // Looked up each time, because the session can be renamed while this waits.
+    const session = bus.running(name, pid)
+    if (!session) return []
+    bus.remind(session.name)
     // A turn started at a limit fails, and would take the messages with it.
-    const messages = bus.session(name).limit === null ? bus.receive(name) : []
+    const messages = session.limit === null ? bus.receive(session.name) : []
     if (messages.length > 0) return messages
     await sleep(POLL_MS)
   }
-  return []
 }
