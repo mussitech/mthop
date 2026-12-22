@@ -23,6 +23,12 @@ Tests use stand-ins for the real tools, so they need no account.
 Two rules for changes: no runtime dependencies, and never weaken a tool's permission system on
 the user's behalf.
 
+## Releasing
+
+Set the version in `package.json`, merge it, and push the tag `v<version>`. The
+[Publish](.github/workflows/publish.yml) workflow checks it and waits for a maintainer's approval before
+it goes to npm.
+
 ## Wanted: a Codex adapter
 
 What we know, from Codex CLI 0.169:

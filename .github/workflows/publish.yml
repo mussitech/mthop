@@ -1,0 +1,33 @@
+name: Publish
+
+# Push a tag `v<version>` that matches package.json. A maintainer approves each run in the `npm`
+# environment. Uses npm trusted publishing (https://docs.npmjs.com/trusted-publishers), so there is no
+# token to leak, and npm shows which commit and workflow built the package.
+on:
+  push:
+    tags: ['v*']
+permissions:
+  contents: read
+jobs:
+  publish:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    environment: npm
+    permissions:
+      contents: read
+      id-token: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 24
+      - name: The tag must match package.json
+        env:
+          TAG: ${{ github.ref_name }}
+        run: test "$TAG" = "v$(node -p 'require("./package.json").version')"
+      - run: npm install -g npm@11.5.1
+      - run: npm ci
+      - run: npm run check
+      - run: npm publish --access public
