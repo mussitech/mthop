@@ -2,9 +2,16 @@ version: 2
 updates:
   - package-ecosystem: npm
     directory: /
-    schedule: { interval: monthly }
+    schedule:
+      interval: monthly
     groups:
-      dev: { patterns: ['*'] }
+      dev:
+        patterns: ['*']
+    ignore:
+      # The types follow the oldest Node.js version that mthop supports.
+      - dependency-name: '@types/node'
+        update-types: [version-update:semver-major]
   - package-ecosystem: github-actions
     directory: /
-    schedule: { interval: monthly }
+    schedule:
+      interval: monthly

@@ -2,6 +2,7 @@ import assert from 'node:assert/strict'
 import { PassThrough } from 'node:stream'
 import { test } from 'node:test'
 import { pick } from '../src/picker.ts'
+import { written } from './helpers.ts'
 
 const DOWN = '\u001b[B'
 const UP = '\u001b[A'
@@ -18,7 +19,7 @@ async function choose(...keys: string[]) {
   const index = await choice
   assert.deepEqual(modes, [true, false])
   assert.equal(input.isPaused(), true)
-  return { index, screen: String(output.read()) }
+  return { index, screen: written(output) }
 }
 
 test('chooses with the arrow keys and wraps around', async () => {

@@ -4,7 +4,7 @@ import { test } from 'node:test'
 import type { Bus } from '../src/bus.ts'
 import { offerHandoff } from '../src/handoff.ts'
 import { listen } from '../src/listen.ts'
-import { busWithTwoSessions } from './helpers.ts'
+import { busWithTwoSessions, written } from './helpers.ts'
 
 const ALLOWED = { claude: ['claude-work'], other: ['claude-tech'] }
 
@@ -14,7 +14,7 @@ async function answer(bus: Bus, keys: string) {
   const output = new PassThrough()
   input.push(keys)
   const target = await offerHandoff(bus, 'a', ALLOWED, () => ({ input, output }))
-  return { target, screen: String(output.read() ?? '') }
+  return { target, screen: written(output) }
 }
 
 test('offers only the accounts allowed for this one, and only after a limit', async (t) => {
