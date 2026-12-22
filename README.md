@@ -38,7 +38,7 @@ cd mthop && npm install && npm run build && npm link
 
 ```sh
 mthop accounts               # the accounts you already have
-mthop add work               # another Claude account, if you need one: creates it and signs you in
+mthop add work               # one more Claude account, if you need it
 
 mthop run claude -n api      # terminal 1
 mthop run work -n web        # terminal 2
