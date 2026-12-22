@@ -1,0 +1,13 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 96 96" role="img" aria-label="mthop">
+  <rect width="96" height="96" rx="22" fill="#14151a"/>
+  <g fill="#d9b36a">
+    <circle cx="25.9" cy="43.9" r="2.8"/>
+    <circle cx="32.6" cy="34.4" r="2.8"/>
+    <circle cx="42.8" cy="28.7" r="2.8"/>
+    <circle cx="53.2" cy="28.7" r="2.8"/>
+    <circle cx="63.4" cy="34.4" r="2.8"/>
+    <circle cx="70.1" cy="43.9" r="2.8"/>
+    <circle cx="72" cy="60" r="9"/>
+  </g>
+  <circle cx="24" cy="60" r="9" fill="#f3efe6"/>
+</svg>

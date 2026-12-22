@@ -1,0 +1,147 @@
+<p align="center">
+  <img src=".github/assets/mark.svg" alt="" width="88">
+</p>
+
+<h1 align="center">mthop</h1>
+
+<p align="center">Let the coding agents on your machine talk to each other, across tools and accounts.</p>
+
+<p align="center">
+  <a href="https://github.com/mussitech/mthop/actions/workflows/ci.yml"><img src="https://github.com/mussitech/mthop/actions/workflows/ci.yml/badge.svg" alt="CI"></a>
+  <a href="LICENSE"><img src="https://img.shields.io/github/license/mussitech/mthop" alt="MIT license"></a>
+  <img src="https://img.shields.io/badge/node-%E2%89%A5%2024-d9b36a" alt="Node 24 or newer">
+</p>
+
+<p align="center">
+  <img src=".github/assets/demo.svg" alt="Two terminals on different accounts. The session web asks the idle session api a question; api wakes up and replies, and web continues.">
+</p>
+
+Claude Code sessions can message each other, but only when they share a config directory. Keep a
+personal and a work account, or run another agent next to Claude, and they cannot see each other.
+mthop connects them, and lets a conversation hop from one account to another.
+
+- **They wake each other.** An idle session answers, and its reply wakes the one that asked.
+- **Local only.** One SQLite file. No server, no open port, no telemetry, no runtime dependencies.
+- **Nothing to migrate.** It finds the accounts you already use and never edits your tools' settings.
+- **Your logins stay yours.** Every session runs the official CLI. mthop never reads credentials.
+
+## Install
+
+Needs Node.js 24 or newer, on macOS or Linux. Not on npm yet, so install it from source:
+
+```sh
+git clone https://github.com/mussitech/mthop.git
+cd mthop && npm install && npm run build && npm link
+```
+
+## Quick start
+
+```sh
+mthop accounts               # the accounts you already have
+mthop add work               # another Claude account, if you need one: creates it and signs you in
+
+mthop run claude -n api      # terminal 1
+mthop run work -n web        # terminal 2
+```
+
+Then talk to them normally: _"Ask `api` which fields the new endpoint returns."_ Each agent learns how
+to use the bus when it starts, so your project files need no changes.
+
+## Supported tools
+
+| Tool                | Accounts | Receives while idle                  | Continue on another account |
+| ------------------- | -------- | ------------------------------------ | --------------------------- |
+| Claude Code         | Any      | Yes, through a background hook       | Yes                         |
+| Antigravity (`agy`) | One      | Yes, while the agent keeps listening | No                          |
+| Codex               |          | [Help wanted][codex]                 |                             |
+
+[codex]: CONTRIBUTING.md#wanted-a-codex-adapter
+
+## Commands
+
+An **account** is where you are signed in (`claude`, `claude-work`, `agy`). A **session** is one
+conversation, with the name you gave it (`api`).
+
+| I want to                         | Command                             |
+| --------------------------------- | ----------------------------------- |
+| see my accounts                   | `mthop accounts`                    |
+| see how much of each plan is left | `mthop usage`                       |
+| add an account                    | `mthop add work`                    |
+| start a session                   | `mthop run work -n api`             |
+| start it as one of my agents      | `mthop run work -n api -a reviewer` |
+| start it in another project       | `mthop run work -p ~/dev/api`       |
+| see my sessions, open or closed   | `mthop peers`                       |
+| choose a session of this folder   | `mthop resume`                      |
+| reopen a session by name          | `mthop resume api`                  |
+| reopen it on another account      | `mthop resume api --on claude`      |
+| message a session myself          | `mthop send api "schema changed"`   |
+| message every open session        | `mthop send all "schema changed"`   |
+| read what they said               | `mthop log`                         |
+| bring in my latest conversation   | `mthop run claude -n api -- -c`     |
+| offer another account at a limit  | `mthop handoff work home`           |
+
+`claude-work` can be written `work`. Anything after `--` goes to the tool:
+`mthop run claude -- --model opus`. `mthop --help` has every option.
+
+Sessions started without mthop are not on the bus. More about resuming, moving and limits:
+[Accounts and sessions](docs/accounts.md).
+
+### Messages between agents
+
+- `mthop ask` needs an answer. The other agent does the work and answers with `mthop reply`, which
+  wakes the one that asked. So one agent's task can depend on another's. If no reply comes in 15
+  minutes (`--within` changes that), the bus tells the one that asked.
+- `mthop send` just informs. Nobody has to answer, so agents do not thank each other forever.
+
+Both take `all` for every other open session, so one session can watch over the rest: _"ask all what
+they are working on and sum it up"_. Each session that answers spends tokens of its account.
+
+## How it works
+
+`mthop run` starts the tool in your terminal and puts the session on the bus. Messages go into
+`~/.mthop/bus.db` (`MTHOP_HOME` moves it), and each tool is woken in a way it supports:
+
+- **Claude Code** gets hooks for that session only. One waits in the background and
+  [wakes the session](https://code.claude.com/docs/en/hooks) when a message arrives. A busy
+  session gets the message during its turn.
+- **agy** has no such hook, so the agent is asked to keep `mthop listen` running in the
+  background; agy starts a turn when it ends. If the agent forgets to start it again, `mthop peers`
+  shows `online` instead of `listening`, and messages wait.
+
+Messages to a session that is offline are kept for the next one with that name. The history stays in
+`~/.mthop` until you delete it.
+
+## Security
+
+`~/.mthop` is readable only by your user, nothing listens on the network, and the commands that start
+sessions, switch accounts or sign in refuse to run inside a session. But mthop is not a boundary
+between agents: a message can influence the agent that reads it, and what protects you is each tool's own permission system. Read
+[SECURITY.md](SECURITY.md) before you use `--dangerous` or broad allow rules.
+
+To let Claude Code send messages without asking, allow only these, never `Bash(mthop:*)`:
+
+```json
+["Bash(mthop peers)", "Bash(mthop send:*)", "Bash(mthop ask:*)", "Bash(mthop reply:*)"]
+```
+
+## Alternatives
+
+- **Claude Code's own [messaging](https://code.claude.com/docs/en/cross-session-messaging)** is enough
+  if all your sessions are Claude and share a config directory.
+- **[hcom](https://github.com/aannoo/hcom)** connects many more tools, spawns agents, has a dashboard
+  and works across machines. Choose it to orchestrate a fleet.
+- **[mcp_agent_mail](https://github.com/Dicklesworthstone/mcp_agent_mail)** is a mailbox that agents
+  use through MCP.
+- **[claude-swap](https://github.com/realiti4/claude-swap)** switches between Claude accounts, without
+  messaging.
+
+mthop is the small one, for people with separate accounts: sessions in each account that can message
+each other, and a conversation that can move between them with Claude Code's own consent screen.
+
+## Contributing
+
+Ideas, bug reports and a [Codex adapter][codex] are welcome. See [CONTRIBUTING.md](CONTRIBUTING.md).
+
+## License
+
+[MIT](LICENSE) © [Mussi Tech](https://mussi.tech). Not affiliated with Anthropic or Google.

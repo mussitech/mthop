@@ -1,0 +1,353 @@
+import assert from 'node:assert/strict'
+import { spawn, spawnSync } from 'node:child_process'
+import { chmodSync, existsSync, mkdirSync, readFileSync, statSync, writeFileSync } from 'node:fs'
+import { delimiter, join } from 'node:path'
+import { DatabaseSync } from 'node:sqlite'
+import { text } from 'node:stream/consumers'
+import { test, type TestContext } from 'node:test'
+import { setTimeout as sleep } from 'node:timers/promises'
+import { fileURLToPath } from 'node:url'
+import { MAX_PENDING } from '../src/bus.ts'
+import { temporaryDirectory } from './helpers.ts'
+
+const CLI = fileURLToPath(new URL('../src/cli.ts', import.meta.url))
+
+/** A home with two Claude accounts, and stand-ins for the real tools running `script`. */
+function machine(t: TestContext, script: string) {
+  const home = temporaryDirectory(t)
+  const bin = join(home, 'bin')
+  for (const name of ['.claude', '.claude-work', 'bin', 'project']) mkdirSync(join(home, name))
+  writeFileSync(join(home, '.claude-work', '.claude.json'), '{}')
+  for (const tool of ['claude', 'agy']) {
+    writeFileSync(join(bin, tool), `#!${process.execPath}\n${script}`)
+    chmodSync(join(bin, tool), 0o755)
+  }
+  const env: NodeJS.ProcessEnv = {
+    ...process.env,
+    HOME: home,
+    MTHOP_HOME: join(home, 'bus'),
+    PATH: [bin, process.env['PATH']].join(delimiter),
+    CLAUDE_CONFIG_DIR: '/leaked',
+  }
+  delete env['MTHOP_SESSION']
+  delete env['MTHOP_LAUNCHER']
+  delete env['ANTHROPIC_API_KEY']
+  const cli = (...args: string[]) =>
+    spawnSync(process.execPath, [CLI, ...args], { env, encoding: 'utf8' })
+  return { env, cli, project: join(home, 'project'), home }
+}
+
+const REPORT = `console.log(JSON.stringify({
+  args: process.argv.slice(2), cwd: process.cwd(),
+  home: process.env.CLAUDE_CONFIG_DIR ?? null, session: process.env.MTHOP_SESSION,
+})); process.exit(7)`
+
+test('run starts Claude on the chosen account and returns its exit code', (t) => {
+  const { cli, project, home } = machine(t, REPORT)
+  const result = cli(
+    'run',
+    'work',
+    '-a',
+    'lead',
+    '-p',
+    project,
+    '--dangerous',
+    'do it',
+    '--',
+    '--model',
+    'x',
+  )
+  assert.equal(result.status, 7, result.stderr)
+  const report = JSON.parse(result.stdout) as { args: string[]; home: string; session: string }
+  assert.equal(report.home, join(home, '.claude-work'))
+  assert.equal(report.session, 'project-claude-work')
+  assert.equal(report.args[report.args.indexOf('--agent') + 1], 'lead')
+  assert.ok(report.args.includes('--dangerously-skip-permissions'))
+  assert.deepEqual(report.args.slice(-4), ['--model', 'x', '--', 'do it'])
+  const settings = JSON.parse(report.args[report.args.indexOf('--settings') + 1] ?? '') as {
+    hooks: object
+  }
+  assert.deepEqual(Object.keys(settings.hooks), ['SessionStart', 'Stop', 'StopFailure'])
+})
+
+test('run never skips permissions unasked, and does not leak another account', (t) => {
+  const { cli, project } = machine(t, REPORT)
+  for (const account of ['claude', 'agy']) {
+    const { stdout } = cli('run', account, '-p', project)
+    assert.doesNotMatch(stdout, /dangerously/)
+    if (account === 'claude') assert.match(stdout, /"home":null/)
+  }
+})
+
+test('run explains what is wrong with its arguments', (t) => {
+  const { cli, project } = machine(t, REPORT)
+  const cases: [string[], RegExp][] = [
+    [[], /Choose an account/],
+    [['nope'], /No account named/],
+    [['claude', '-p', '/does/not/exist'], /No such project/],
+    [['claude', '-p', project, '--', '--settings=x'], /cannot be passed on/],
+    [['claude', '--bogus'], /Unknown option/],
+  ]
+  for (const [args, message] of cases) {
+    const result = cli('run', ...args)
+    assert.equal(result.status, 1)
+    assert.match(result.stderr, message)
+    assert.doesNotMatch(result.stderr, /\n\s+at /)
+  }
+})
+
+test('the hook wakes a running session with the message', async (t) => {
+  const { cli, env, project } = machine(t, 'setTimeout(() => {}, 60_000)')
+  const session = spawn(process.execPath, [CLI, 'run', 'work', '-p', project, '-n', 'api'], {
+    env,
+  })
+  t.after(() => session.kill())
+  const hook = await waitForHook(env, cli)
+
+  assert.match(cli('send', 'api', 'schema', 'changed').stdout, /^Sent #1 to api\.$/m)
+  const [stderr, code] = await Promise.all([
+    text(hook.stderr),
+    new Promise((done) => hook.on('exit', done)),
+  ])
+  assert.equal(code, 2)
+  assert.match(stderr, /from a terminal \(.*answer here\):\n> schema changed/)
+})
+
+test('resume continues the conversation on another account and leaves the original', (t) => {
+  // This stand-in saves a conversation and reports it the way Claude Code does.
+  const { cli, project, home } = machine(
+    t,
+    `const fs = require('node:fs'), { spawn } = require('node:child_process')
+    const args = process.argv.slice(2), home = process.env.CLAUDE_CONFIG_DIR ?? process.env.HOME + '/.claude'
+    const file = home + '/projects/slug/abc.jsonl'
+    if (args.includes('--resume')) {
+      console.log(args[args.indexOf('--resume') + 1], args.includes('lead'), fs.readFileSync(file, 'utf8'))
+    } else {
+      fs.mkdirSync(home + '/projects/slug/abc', { recursive: true })
+      fs.writeFileSync(file, 'history')
+      fs.writeFileSync(home + '/projects/slug/abc/result.txt', 'extra')
+      const hook = spawn(process.execPath, [${JSON.stringify(CLI)}, 'hook'], { stdio: ['pipe', 'ignore', 'inherit'] })
+      hook.stdin.end(JSON.stringify({ session_id: 'abc', transcript_path: file }))
+      setTimeout(() => hook.kill(), 1000)
+    }`,
+  )
+  assert.match(cli('resume', 'api').stderr, /No session named/)
+  cli('run', 'claude', '-a', 'lead', '-p', project, '-n', 'api')
+  assert.match(cli('resume', 'api', '--on', 'agy').stderr, /agy cannot open/)
+
+  assert.equal(cli('resume', 'api', '--on', 'work').stdout, 'abc true history\n')
+  const copy = join(home, '.claude-work', 'projects', 'slug')
+  assert.equal(readFileSync(join(copy, 'abc', 'result.txt'), 'utf8'), 'extra')
+  assert.equal(readFileSync(join(home, '.claude/projects/slug/abc.jsonl'), 'utf8'), 'history')
+  assert.match(cli('peers').stdout, /api +offline +claude-work/)
+})
+
+/** Stands in for the tools' sign-in: `auth login` signs in unless the test forbids it. */
+const SIGN_IN = `const fs = require('node:fs'), args = process.argv.slice(2).join(' ')
+  const mark = (process.env.CLAUDE_CONFIG_DIR ?? process.env.HOME) + '/signed-in'
+  if (args === 'auth login' && !process.env.REFUSE) fs.writeFileSync(mark, '')
+  process.exit(args === 'auth status' && !fs.existsSync(mark) ? 1 : 0)`
+
+test('add creates a profile, signs in, and the account is ready to use', (t) => {
+  const { cli, home } = machine(t, SIGN_IN)
+  assert.match(cli('accounts').stdout, /claude-work +claude +no: mthop login claude-work/)
+
+  const added = cli('add', 'home')
+  assert.equal(added.status, 0, added.stderr)
+  assert.match(added.stdout, /Start a session: mthop run claude-home/)
+  assert.equal(statSync(join(home, '.claude-home')).mode & 0o777, 0o700)
+  assert.match(cli('accounts').stdout, /claude-home +claude +yes/)
+
+  const again = cli('add', 'home')
+  assert.equal(again.status, 0)
+  assert.doesNotMatch(again.stdout, /Signing in/)
+})
+
+test('add keeps an account whose sign-in was cancelled, so login can finish it', (t) => {
+  const { cli, env } = machine(t, SIGN_IN)
+  const cancelled = spawnSync(process.execPath, [CLI, 'add', 'home'], {
+    env: { ...env, REFUSE: '1' },
+    encoding: 'utf8',
+  })
+  assert.equal(cancelled.status, 1)
+  assert.match(cancelled.stdout, /Try again: mthop login claude-home/)
+  assert.equal(cli('login', 'home').status, 0)
+})
+
+test('add refuses names and directories that would clash', (t) => {
+  const { cli, home, project } = machine(t, SIGN_IN)
+  writeFileSync(join(project, 'notes.txt'), '')
+  assert.match(cli('add', 'claude').stderr, /mthop login claude/)
+  assert.match(cli('add', '../x').stderr, /An account name takes/)
+  assert.match(cli('add', 'home', '--dir', project).stderr, /belongs to something else/)
+  cli('add', 'home')
+  assert.match(cli('add', 'home', '--dir', join(home, 'other')).stderr, /already uses/)
+  writeFileSync(join(home, 'bus', 'config.json'), '{')
+  assert.match(cli('accounts').stderr, /config\.json is not valid/)
+})
+
+test('a session that may still be refused does not take messages', (t) => {
+  const { env, cli, project } = machine(t, '')
+  cli('run', 'claude', '-p', project, '-n', 'api')
+  cli('send', 'api', 'keep me')
+  const hook = (event: string, conversation: string) =>
+    spawnSync(process.execPath, [CLI, 'hook'], {
+      env: { ...env, MTHOP_SESSION: 'api', MTHOP_COPIED_CONVERSATION: 'old' },
+      input: JSON.stringify({ hook_event_name: event, session_id: conversation }),
+    }).status
+  assert.equal(hook('SessionStart', 'old'), 0)
+  assert.match(cli('log').stdout, /pending/)
+})
+
+test('a saved conversation is never replaced by accident', (t) => {
+  const { env, cli, project } = machine(t, '')
+  const save = (session: string) =>
+    spawnSync(process.execPath, [CLI, 'hook'], {
+      env: { ...env, MTHOP_SESSION: session, MTHOP_COPIED_CONVERSATION: 'c' },
+      input: JSON.stringify({ hook_event_name: 'SessionStart', session_id: 'c' }),
+    })
+  cli('run', 'claude', '-p', project, '-n', 'api')
+  save('api')
+  assert.match(cli('run', 'claude', '-p', project, '-n', 'api').stderr, /mthop resume api/)
+  assert.equal(cli('run', 'claude', '-p', project, '-n', 'api', '--new').status, 0)
+
+  cli('run', 'claude', '-p', project)
+  save('project-claude')
+  cli('run', 'claude', '-p', project)
+  assert.match(cli('peers').stdout, /project-claude-2/)
+})
+
+test('resume without a name offers only the closed sessions of this folder', (t) => {
+  const { env, cli, project, home } = machine(t, '')
+  for (const [name, directory] of [
+    ['here', project],
+    ['elsewhere', home],
+  ] as const) {
+    cli('run', 'claude', '-p', directory, '-n', name)
+    spawnSync(process.execPath, [CLI, 'hook'], {
+      env: { ...env, MTHOP_SESSION: name, MTHOP_COPIED_CONVERSATION: 'c' },
+      input: JSON.stringify({ hook_event_name: 'SessionStart', session_id: 'c' }),
+    })
+  }
+  const resume = (cwd: string, ...args: string[]) =>
+    spawnSync(process.execPath, [CLI, 'resume', ...args], { env, cwd, encoding: 'utf8' }).stderr
+  assert.match(resume(project), /mthop resume <here>/)
+  assert.match(resume(project, '--all'), /<elsewhere\|here>/)
+  assert.match(resume(join(home, 'bin')), /No sessions to reopen.*--all/)
+})
+
+async function waitForHook(env: NodeJS.ProcessEnv, cli: ReturnType<typeof machine>['cli']) {
+  await until(() => cli('peers').stdout.includes('api'))
+  const hook = spawn(process.execPath, [CLI, 'hook'], { env: { ...env, MTHOP_SESSION: 'api' } })
+  hook.stdin.end(JSON.stringify({ session_id: 'abc', transcript_path: '/tmp/abc.jsonl' }))
+  await until(() => cli('peers').stdout.includes('listening'))
+  return hook
+}
+
+async function until(condition: () => boolean): Promise<void> {
+  const deadline = Date.now() + 10_000
+  while (!condition()) {
+    assert.ok(Date.now() < deadline, 'timed out')
+    await sleep(50)
+  }
+}
+
+test('an agent cannot start sessions, switch accounts or sign in', (t) => {
+  const { env, project } = machine(t, REPORT)
+  const inside = { ...env, MTHOP_SESSION: 'api' }
+  for (const args of [
+    ['run', 'claude', '-p', project, '--dangerous', 'do anything'],
+    ['resume', 'api', '--dangerous'],
+    ['add', 'other'],
+    ['login', 'claude'],
+    ['handoff', 'work', 'claude'],
+  ]) {
+    const result = spawnSync(process.execPath, [CLI, ...args], { env: inside, encoding: 'utf8' })
+    assert.equal(result.status, 1)
+    assert.match(result.stderr, /is for the user/)
+    assert.equal(result.stdout, '')
+  }
+})
+
+test('never starts a tool that the project brings along', (t) => {
+  const { env, cli, project } = machine(t, REPORT)
+  writeFileSync(join(project, 'claude'), `#!${process.execPath}\nconsole.log('hijacked')`)
+  chmodSync(join(project, 'claude'), 0o755)
+  env['PATH'] = ['.', '', env['PATH']].join(delimiter)
+  const result = cli('run', 'claude', '-p', project)
+  assert.equal(result.status, 7, result.stderr)
+  assert.doesNotMatch(result.stdout, /hijacked/)
+})
+
+test('warns when one credential would be used for every account', (t) => {
+  const { env, cli, project } = machine(t, REPORT)
+  env['ANTHROPIC_API_KEY'] = 'secret-value'
+  const { stderr } = cli('run', 'work', '-p', project)
+  assert.match(stderr, /ANTHROPIC_API_KEY is set/)
+  assert.doesNotMatch(stderr, /secret-value/)
+})
+
+test('handoff is off until the user names the accounts, and add keeps it', (t) => {
+  const { cli, home } = machine(t, SIGN_IN)
+  assert.match(cli('handoff').stdout, /^Off/)
+  assert.match(cli('handoff', 'work', 'claude').stdout, /will offer: claude\./)
+  assert.match(cli('handoff', 'work', 'agy').stderr, /between Claude accounts only/)
+  assert.match(cli('handoff', 'work', 'work').stderr, /different account/)
+  assert.match(cli('handoff', 'work').stderr, /Usage/)
+  cli('add', 'home')
+  assert.deepEqual(JSON.parse(readFileSync(join(home, 'bus', 'config.json'), 'utf8')), {
+    accounts: { 'claude-home': join(home, '.claude-home') },
+    handoff: { 'claude-work': ['claude'] },
+  })
+  assert.match(cli('handoff', 'work', '--off').stdout, /no longer/)
+  assert.match(cli('handoff').stdout, /^Off/)
+})
+
+test('a session closed at a limit says so, and moves nothing without a terminal', (t) => {
+  const { cli, project, home } = machine(
+    t,
+    `const { spawnSync } = require('node:child_process')
+    for (const input of [
+      { hook_event_name: 'SessionStart', session_id: 'abc' },
+      { hook_event_name: 'StopFailure', error: 'rate_limit', last_assistant_message: 'Resets 3pm' },
+    ]) spawnSync(process.execPath, [${JSON.stringify(CLI)}, 'hook'], {
+      input: JSON.stringify(input), env: { ...process.env, MTHOP_COPIED_CONVERSATION: 'abc' },
+    })`,
+  )
+  cli('handoff', 'claude', 'work')
+  const { stderr } = cli('run', 'claude', '-p', project, '-n', 'api')
+  assert.match(stderr, /"api" stopped at a limit of claude: Resets 3pm\nTo reopen it later/)
+  assert.match(cli('peers').stdout, /api +offline +claude /)
+  assert.equal(existsSync(join(home, '.claude-work', 'projects')), false)
+})
+
+test('all reaches every other open session, and one that is full does not stop it', async (t) => {
+  const { env, cli, project } = machine(t, 'setTimeout(() => {}, 30_000)')
+  const cliAs = (session: string, ...args: string[]) =>
+    spawnSync(process.execPath, [CLI, ...args], {
+      env: { ...env, MTHOP_SESSION: session },
+      encoding: 'utf8',
+    })
+  assert.match(cli('send', 'all', 'hi').stderr, /No other session is open/)
+  assert.match(cli('run', 'claude', '-p', project, '-n', 'all').stderr, /reserved/)
+  for (const name of ['a', 'b', 'c']) {
+    const child = spawn(process.execPath, [CLI, 'run', 'claude', '-p', project, '-n', name], {
+      env,
+    })
+    t.after(() => child.kill())
+    await until(() => cli('peers').stdout.includes(`${name} `))
+  }
+  assert.equal(cliAs('a', 'send', 'all', 'hi').stdout, 'Sent #1 to b.\nSent #2 to c.\n')
+  assert.equal(cliAs('a', 'ask', 'all', 'status?').stdout, 'Sent #3 to b.\nSent #4 to c.\n')
+
+  const db = new DatabaseSync(join(env['MTHOP_HOME'] ?? '', 'bus.db'))
+  const fill = db.prepare(
+    "INSERT INTO messages (sender, recipient, body, sent_at) VALUES ('x', 'b', 'x', 0)",
+  )
+  for (let count = 0; count < MAX_PENDING; count++) fill.run()
+  db.close()
+  const partial = cliAs('a', 'send', 'all', 'again')
+  assert.equal(partial.status, 1)
+  assert.match(partial.stderr, /not sent to b: .*waiting/)
+  assert.match(partial.stdout, /^Sent #\d+ to c\.\n$/)
+})

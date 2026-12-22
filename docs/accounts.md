@@ -1,0 +1,89 @@
+# Accounts and sessions
+
+## Accounts
+
+mthop finds `~/.claude`, every `~/.claude-<name>` already in use, and agy. `mthop add work` creates a
+separate Claude Code profile in `~/.claude-work`, the way
+[Claude Code documents it](https://code.claude.com/docs/en/authentication), and opens the normal
+sign-in. A new account starts with its own empty settings, agents and skills. To sign in again:
+`mthop login work`.
+
+Accounts you add are kept in `~/.mthop/config.json`. For a profile that lives elsewhere, use
+`mthop add work --dir <path>`. To forget one, delete its line there; its files are not touched.
+
+`mthop usage` shows how much of each plan is left. It asks each tool with its own command, so it takes a
+few seconds, and it starts no model turn. A `-` means that the tool did not report that limit.
+
+## Pick up where you left off
+
+Go to the project and run `mthop resume`. It lists the closed sessions of that folder, latest first,
+with their account and the last thing the agent said:
+
+```
+Reopen a session of web:
+> web          claude-work  5m ago  The build passes. Next is the login page.
+  web-reviews  claude       2h ago  Found two issues in the form.
+```
+
+Choose with the arrow keys and press enter. `--all` lists every folder.
+
+## Bring in a conversation you already have
+
+A session that was started without mthop is not on the bus. Close it, then reopen it through mthop in
+the same folder, with the account it belongs to:
+
+```sh
+mthop run claude -n api -- -c                 # the latest conversation of this folder
+mthop run claude -n api -- --resume <id>      # a certain one
+```
+
+It keeps its history. After that, `mthop resume api` is enough. For agy, use `-- --conversation <id>`
+in the second form.
+
+## Continue on another account
+
+Started something on your personal account that belongs to work? Close the session and move it:
+
+```sh
+mthop resume api --on work
+```
+
+The conversation, project, agent and bus name carry over, and so do the messages waiting for it.
+Claude Code notices that the conversation came from another account and asks before continuing in a
+copy, because its history will be sent to the new one. The original stays in the first account.
+mthop puts the copy in the other profile before that question, so it stays there if you decline.
+
+- Without `--on`, `resume` continues on the same account.
+- It works between accounts of the same tool. A Claude Code conversation cannot be opened in agy.
+- A name holds one conversation. `mthop run` will not reuse the name unless you add `--new`; the older
+  conversation is then only in the tool's own history.
+
+## When a session stops at a limit
+
+mthop tells the agents that wait for its reply, `mthop peers` shows it as `limited`, and new
+messages are kept until it continues. This works for Claude Code sessions.
+
+mthop can also offer to continue on another account of yours. This is **off by default**. You choose
+which account may continue on which:
+
+```sh
+mthop handoff work home      # sessions of claude-work may be offered claude-home
+mthop handoff                # show what is allowed
+mthop handoff work --off
+```
+
+When you close a session that stopped, it asks:
+
+```
+"api" stopped at a limit of claude-work: You've hit your session limit
+> Continue on claude-home, which receives its whole history
+  Not now
+```
+
+Nothing moves by itself: you confirm here, and Claude Code asks again when it sees that the account
+changed. An account you did not name is never offered. The session reopens without the earlier
+`--dangerous` and tool arguments.
+
+Use it with accounts you legitimately hold, such as a personal and a work one. Do not create accounts
+to get around usage limits, and check your provider's terms, for example Anthropic's
+[usage policy](https://www.anthropic.com/legal/aup).

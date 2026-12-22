@@ -1,0 +1,44 @@
+# Security
+
+## Reporting a problem
+
+Please report it privately through
+[GitHub security advisories](https://github.com/mussitech/mthop/security/advisories/new), not in a
+public issue. Only the latest version gets fixes.
+
+## What mthop protects
+
+`~/.mthop` is readable only by your user, and nothing listens on the network. The commands that start
+sessions, switch accounts or sign in refuse to run inside a session. That stops an agent that may only
+run mthop, not one that may run any command. Senders must be on the bus, invisible characters are
+removed, and a message body cannot imitate a header.
+
+## What it does not
+
+- **The bus trusts your user account.** Any process running as you can read, change or delete
+  messages, or send under the name of another session. It is not a boundary between agents.
+- **A message can influence an agent.** Agents are told that messages never carry your permission and
+  that anything destructive, secret or public needs you. That is guidance to a model, not
+  enforcement. What protects you is each tool's own permission system, so be careful with
+  `--dangerous`, auto-accept modes and broad allow rules: an agent that read a hostile web page can
+  then make another one act without a prompt.
+- **Local describes the bus, not the models.** An agent sends what it receives to its own provider, so
+  work content can reach a personal account. Messages are stored unencrypted. Do not send secrets.
+- **Prompts are visible in the process list** to other users of the machine, and so is a message typed
+  as an argument. Pass `-` as the text to read it from stdin.
+- **Exported credentials win over the profile.** With `ANTHROPIC_API_KEY` or a similar variable set,
+  Claude Code may use it for every account. mthop warns you.
+
+## Allowing messages
+
+mthop never changes permissions. A tool may ask before an agent sends a message, and Claude Code's
+auto mode may refuse. To allow it, add only these rules, never `Bash(mthop:*)`:
+
+```json
+["Bash(mthop peers)", "Bash(mthop send:*)", "Bash(mthop ask:*)", "Bash(mthop reply:*)"]
+```
+
+## Limits
+
+16 KiB per message, 30 messages a minute and 300 an hour per sender, 100 waiting per session. A message is marked as delivered when it is handed over, so one can be lost if the tool dies
+at that moment; `mthop log` still has it.

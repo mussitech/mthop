@@ -1,0 +1,51 @@
+{
+  "name": "mthop",
+  "version": "0.1.0",
+  "description": "Let coding agents on one machine message each other, across tools and accounts. Local only.",
+  "keywords": [
+    "claude-code",
+    "antigravity",
+    "coding-agents",
+    "message-bus",
+    "multi-account",
+    "cli"
+  ],
+  "license": "MIT",
+  "author": "Mussi Tech (https://mussi.tech)",
+  "homepage": "https://github.com/mussitech/mthop#readme",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/mussitech/mthop.git"
+  },
+  "bugs": "https://github.com/mussitech/mthop/issues",
+  "type": "module",
+  "bin": {
+    "mthop": "dist/cli.js"
+  },
+  "files": [
+    "dist"
+  ],
+  "engines": {
+    "node": ">=24"
+  },
+  "os": [
+    "darwin",
+    "linux"
+  ],
+  "scripts": {
+    "build": "rm -rf dist && tsc -p tsconfig.build.json && chmod +x dist/cli.js",
+    "typecheck": "tsc --noEmit",
+    "lint": "eslint . && prettier --check .",
+    "test": "node --test 'test/*.test.ts'",
+    "check": "npm run typecheck && npm run lint && npm test && npm run build",
+    "prepack": "npm run build"
+  },
+  "devDependencies": {
+    "@eslint/js": "^10.0.1",
+    "@types/node": "^24.19.5",
+    "eslint": "^10.17.0",
+    "prettier": "^3.10.3",
+    "typescript": "^6.0.3",
+    "typescript-eslint": "^8.77.0"
+  }
+}

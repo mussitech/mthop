@@ -1,0 +1,449 @@
+import { chmodSync, closeSync, existsSync, mkdirSync, openSync, readdirSync } from 'node:fs'
+import { join } from 'node:path'
+import { DatabaseSync, type SQLOutputValue } from 'node:sqlite'
+import { UserError } from './errors.ts'
+import { isAlive, restartedSince } from './process.ts'
+import { oneLine, visible } from './text.ts'
+
+export const MAX_BODY_BYTES = 16 * 1024
+export const MAX_MESSAGES_PER_MINUTE = 30
+export const MAX_MESSAGES_PER_HOUR = 300
+export const MAX_PENDING = 100
+export const MAX_PER_DELIVERY = 20
+/** Sender name of messages typed in a plain terminal, outside any session. */
+export const TERMINAL = 'cli'
+
+/** Sender name of the bus's own notices. */
+export const SYSTEM = 'mthop'
+
+/** Stands for every open session when used as a recipient. */
+export const EVERYONE = 'all'
+
+const RESERVED = [TERMINAL, SYSTEM, EVERYONE]
+
+/** One entry per schema version. Released entries never change; new ones are added. */
+const MIGRATIONS = [
+  `
+  CREATE TABLE sessions (
+    name TEXT PRIMARY KEY,
+    account TEXT NOT NULL,
+    cwd TEXT NOT NULL,
+    pid INTEGER NOT NULL,
+    listener_pid INTEGER
+  ) STRICT;
+  CREATE TABLE messages (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    sender TEXT NOT NULL,
+    recipient TEXT NOT NULL,
+    body TEXT NOT NULL,
+    sent_at INTEGER NOT NULL,
+    delivered_at INTEGER
+  ) STRICT;
+  CREATE INDEX messages_pending ON messages (recipient) WHERE delivered_at IS NULL;
+  CREATE INDEX messages_sent ON messages (sent_at);
+`,
+  `
+  ALTER TABLE messages ADD COLUMN needs_reply INTEGER NOT NULL DEFAULT 0;
+  ALTER TABLE messages ADD COLUMN reply_to INTEGER;
+`,
+  `
+  ALTER TABLE sessions ADD COLUMN agent TEXT;
+  ALTER TABLE sessions ADD COLUMN conversation TEXT;
+  ALTER TABLE sessions ADD COLUMN transcript TEXT;
+  ALTER TABLE messages ADD COLUMN reply_by INTEGER;
+  CREATE INDEX messages_questions ON messages (sender) WHERE reply_by IS NOT NULL;
+  CREATE INDEX messages_replies ON messages (reply_to) WHERE reply_to IS NOT NULL;
+`,
+  `
+  ALTER TABLE sessions ADD COLUMN used_at INTEGER NOT NULL DEFAULT 0;
+  ALTER TABLE sessions ADD COLUMN last_text TEXT;
+`,
+  `
+  ALTER TABLE sessions ADD COLUMN limit_text TEXT;
+`,
+]
+
+export interface Session {
+  name: string
+  account: string
+  cwd: string
+  /** Pid of the launcher while the agent runs, or 0 once it ended. */
+  pid: number
+  /** Agent the tool was started with. */
+  agent: string | null
+  /** The tool's own id for the conversation, once known. */
+  conversation: string | null
+  /** File the tool saves the conversation in, when it says so. */
+  transcript: string | null
+  /** What the tool said when it stopped at a usage or rate limit. Null when it is not stopped. */
+  limit: string | null
+}
+
+export interface Peer extends Session {
+  /** When the session was last started or finished a turn. */
+  usedAt: number
+  /** The beginning of the last thing the agent said, on one line. */
+  lastText: string | null
+  /**
+   * `listening` gets messages at once; `online` gets them when it listens again; `limited` stopped
+   * at a limit and gets them when it continues.
+   */
+  status: 'listening' | 'online' | 'limited' | 'offline'
+}
+
+export interface Message {
+  id: number
+  sender: string
+  recipient: string
+  body: string
+  needsReply: boolean
+  /** Id of the message this one answers. */
+  replyTo: number | null
+  sentAt: number
+  deliveredAt: number | null
+}
+
+/** How a message relates to a reply: it wants one by a time, or it is one. */
+interface ReplyLink {
+  replyBy?: number
+  replyTo?: number
+}
+
+type Row = Record<string, SQLOutputValue>
+
+function text(row: Row, column: string): string {
+  const value = row[column]
+  if (typeof value !== 'string') throw new TypeError(`${column} is not text`)
+  return value
+}
+
+function integer(row: Row, column: string): number {
+  const value = row[column]
+  if (typeof value !== 'number') throw new TypeError(`${column} is not an integer`)
+  return value
+}
+
+function optionalText(row: Row, column: string): string | null {
+  return row[column] === null ? null : text(row, column)
+}
+
+function toSession(row: Row): Session {
+  return {
+    name: text(row, 'name'),
+    account: text(row, 'account'),
+    cwd: text(row, 'cwd'),
+    pid: integer(row, 'pid'),
+    agent: optionalText(row, 'agent'),
+    conversation: optionalText(row, 'conversation'),
+    transcript: optionalText(row, 'transcript'),
+    limit: optionalText(row, 'limit_text'),
+  }
+}
+
+function isRunning(row: Row): boolean {
+  const pid = integer(row, 'pid')
+  return pid > 0 && isAlive(pid) && !restartedSince(integer(row, 'used_at'))
+}
+
+function status(row: Row, listening: boolean): Peer['status'] {
+  if (!isRunning(row)) return 'offline'
+  if (row['limit_text'] !== null) return 'limited'
+  return listening ? 'listening' : 'online'
+}
+
+function toMessage(row: Row): Message {
+  return {
+    id: integer(row, 'id'),
+    sender: text(row, 'sender'),
+    recipient: text(row, 'recipient'),
+    body: text(row, 'body'),
+    needsReply: integer(row, 'needs_reply') === 1,
+    replyTo: row['reply_to'] === null ? null : integer(row, 'reply_to'),
+    sentAt: integer(row, 'sent_at'),
+    deliveredAt: row['delivered_at'] === null ? null : integer(row, 'delivered_at'),
+  }
+}
+
+export function assertValidName(name: string): void {
+  if (!/^[a-z0-9][a-z0-9._-]{0,63}$/i.test(name) || RESERVED.includes(name)) {
+    throw new UserError(
+      `Invalid session name "${name}": use up to 64 letters, digits, ".", "_" or "-" (${RESERVED.join(', ')} are reserved).`,
+    )
+  }
+}
+
+/** The shared mailbox: one SQLite file that every session on the machine opens directly. */
+export class Bus {
+  readonly #db: DatabaseSync
+
+  constructor(directory: string) {
+    const file = join(directory, 'bus.db')
+    if (!existsSync(file) && !existsSync(join(directory, 'config.json'))) {
+      if (existsSync(directory) && readdirSync(directory).length > 0) {
+        throw new UserError(`${oneLine(directory)} belongs to something else. Change MTHOP_HOME.`)
+      }
+    }
+    mkdirSync(directory, { recursive: true, mode: 0o700 })
+    chmodSync(directory, 0o700)
+    // SQLite gives its side files the mode of the main one.
+    closeSync(openSync(file, 'a', 0o600))
+    chmodSync(file, 0o600)
+    this.#db = new DatabaseSync(file, { timeout: 5000 })
+    this.#db.exec('PRAGMA journal_mode = WAL')
+    this.#transaction(() => {
+      const version = integer(this.#get('PRAGMA user_version') ?? {}, 'user_version')
+      if (version > MIGRATIONS.length) {
+        throw new UserError('The bus was created by a newer mthop. Update this one.')
+      }
+      for (const migration of MIGRATIONS.slice(version)) this.#db.exec(migration)
+      this.#db.exec(`PRAGMA user_version = ${MIGRATIONS.length}`)
+    })
+  }
+
+  close(): void {
+    this.#db.close()
+  }
+
+  register(session: Session): void {
+    assertValidName(session.name)
+    this.#transaction(() => {
+      if (this.isOnline(session.name)) {
+        throw new UserError(`A session named "${session.name}" is already running.`)
+      }
+      this.#db
+        .prepare(
+          'INSERT OR REPLACE INTO sessions (name, account, cwd, pid, agent, conversation, transcript, used_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?)',
+        )
+        .run(
+          session.name,
+          session.account,
+          session.cwd,
+          session.pid,
+          session.agent,
+          session.conversation,
+          session.transcript,
+          Date.now(),
+        )
+    })
+  }
+
+  /** Marks a session as closed, when `pid` is still the one running it. */
+  end(name: string, pid: number): void {
+    this.#db
+      .prepare('UPDATE sessions SET pid = 0, listener_pid = NULL WHERE name = ? AND pid = ?')
+      .run(name, pid)
+  }
+
+  /** Notes that the session stopped at a limit, and tells those waiting for its reply. */
+  recordLimit(name: string, limit: string): void {
+    this.#transaction(() => {
+      this.#db
+        .prepare('UPDATE sessions SET limit_text = ? WHERE name = ?')
+        .run(oneLine(limit).slice(0, 200), name)
+      const waiting = this.#db.prepare(
+        `SELECT id, sender FROM messages AS question WHERE recipient = ? AND reply_by IS NOT NULL
+         AND NOT EXISTS (SELECT 1 FROM messages WHERE reply_to = question.id)`,
+      )
+      for (const row of waiting.all(name)) {
+        const body = `"${name}" stopped at a usage limit, so its reply will be late or may not come.`
+        this.#insert(SYSTEM, text(row, 'sender'), body, { replyTo: integer(row, 'id') })
+      }
+    })
+  }
+
+  session(name: string): Session {
+    const row = this.#get('SELECT * FROM sessions WHERE name = ?', name)
+    if (!row) throw new UserError(`No session named "${name}". Run "mthop peers" to list them.`)
+    return toSession(row)
+  }
+
+  /** Remembers which conversation the session is in, so that it can be resumed. */
+  recordConversation(
+    name: string,
+    conversation: string,
+    transcript: string | null,
+    lastText?: string,
+  ): void {
+    // Passed back to the tool as an argument later, so it must not look like an option.
+    if (!/^[a-z0-9][a-z0-9-]*$/i.test(conversation)) throw new UserError('Invalid conversation id.')
+    const summary = lastText && oneLine(lastText).slice(0, 200)
+    this.#db
+      .prepare(
+        'UPDATE sessions SET limit_text = NULL, conversation = ?, transcript = ?, used_at = ?, last_text = coalesce(?, last_text) WHERE name = ?',
+      )
+      .run(conversation, transcript, Date.now(), summary || null, name)
+  }
+
+  /** Whether starting a new session under this name would replace a saved conversation. */
+  hasConversation(name: string): boolean {
+    const row = this.#get('SELECT conversation FROM sessions WHERE name = ?', name)
+    return row !== undefined && row['conversation'] !== null
+  }
+
+  isOnline(name: string): boolean {
+    const row = this.#get('SELECT pid, used_at FROM sessions WHERE name = ?', name)
+    return row !== undefined && isRunning(row)
+  }
+
+  peers(): Peer[] {
+    const rows = this.#db.prepare('SELECT * FROM sessions ORDER BY name').all()
+    return rows.map((row) => {
+      const session = toSession(row)
+      const listening = row['listener_pid'] !== null && isAlive(integer(row, 'listener_pid'))
+      return {
+        ...session,
+        usedAt: integer(row, 'used_at'),
+        lastText: optionalText(row, 'last_text'),
+        status: status(row, listening),
+      }
+    })
+  }
+
+  /** Sends a message whose recipient is told to reply, and reminds the sender after `withinMs`. */
+  ask(sender: string, recipient: string, body: string, withinMs: number): Message {
+    if (sender === TERMINAL) {
+      throw new UserError('Only a session can ask, because a terminal cannot receive the reply.')
+    }
+    return this.#post(sender, recipient, body, { replyBy: Date.now() + withinMs })
+  }
+
+  /** Answers a message that `sender` received. */
+  reply(sender: string, id: number, body: string): Message {
+    const row = this.#get('SELECT * FROM messages WHERE id = ? AND recipient = ?', id, sender)
+    if (!row) throw new UserError(`You have not received a message #${id}.`)
+    const recipient = text(row, 'sender')
+    if (recipient === TERMINAL) {
+      throw new UserError(`Message #${id} came from a terminal. Answer in your own session.`)
+    }
+    return this.#post(sender, recipient, body, { replyTo: id })
+  }
+
+  send(sender: string, recipient: string, body: string): Message {
+    return this.#post(sender, recipient, body)
+  }
+
+  /** Tells `name`, once per question, that an answer it asked for is late. */
+  remind(name: string): void {
+    const overdue = this.#db.prepare(
+      `SELECT id, recipient FROM messages AS question WHERE sender = ? AND reply_by < ?
+       AND NOT EXISTS (SELECT 1 FROM messages WHERE reply_to = question.id)`,
+    )
+    if (!overdue.get(name, Date.now())) return
+    this.#transaction(() => {
+      for (const row of overdue.all(name, Date.now())) {
+        const peer = text(row, 'recipient')
+        const state = this.isOnline(peer) ? 'It is still online.' : 'It is offline.'
+        const body = `"${peer}" has not replied yet. ${state}`
+        this.#insert(SYSTEM, name, body, { replyTo: integer(row, 'id') })
+      }
+    })
+  }
+
+  #post(sender: string, recipient: string, rawBody: string, link: ReplyLink = {}): Message {
+    const body = visible(rawBody).trim()
+    if (body === '') throw new UserError('The message is empty.')
+    if (Buffer.byteLength(body) > MAX_BODY_BYTES) {
+      throw new UserError(
+        `The message is over ${MAX_BODY_BYTES / 1024} KiB. Write it to a file and send the path.`,
+      )
+    }
+    if (sender === recipient) throw new UserError('A session cannot message itself.')
+    return this.#transaction(() => {
+      if (!this.#get('SELECT 1 FROM sessions WHERE name = ?', recipient)) {
+        throw new UserError(`No session named "${recipient}". Run "mthop peers" to list them.`)
+      }
+      if (sender !== TERMINAL && !this.#get('SELECT 1 FROM sessions WHERE name = ?', sender)) {
+        throw new UserError('MTHOP_SESSION does not name a session on the bus.')
+      }
+      this.#checkLimit(sender, 60_000, MAX_MESSAGES_PER_MINUTE, 'in a minute')
+      this.#checkLimit(sender, 3_600_000, MAX_MESSAGES_PER_HOUR, 'in an hour')
+      const pending = this.#get(
+        'SELECT count(*) AS total FROM messages WHERE recipient = ? AND delivered_at IS NULL',
+        recipient,
+      )
+      if (integer(pending ?? {}, 'total') >= MAX_PENDING) {
+        throw new UserError(
+          `"${recipient}" has ${MAX_PENDING} messages waiting. Let it read them first.`,
+        )
+      }
+      return this.#insert(sender, recipient, body, link)
+    })
+  }
+
+  #checkLimit(sender: string, periodMs: number, limit: number, period: string): void {
+    const sent = this.#get(
+      'SELECT count(*) AS total FROM messages WHERE sender = ? AND sent_at > ?',
+      sender,
+      Date.now() - periodMs,
+    )
+    if (integer(sent ?? {}, 'total') >= limit) {
+      throw new UserError(`"${sender}" sent ${limit} messages ${period}. Wait before sending more.`)
+    }
+  }
+
+  #insert(sender: string, recipient: string, body: string, link: ReplyLink): Message {
+    const { replyBy = null, replyTo = null } = link
+    const row = this.#get(
+      'INSERT INTO messages (sender, recipient, body, sent_at, needs_reply, reply_by, reply_to) VALUES (?, ?, ?, ?, ?, ?, ?) RETURNING *',
+      sender,
+      recipient,
+      body,
+      Date.now(),
+      replyBy === null ? 0 : 1,
+      replyBy,
+      replyTo,
+    )
+    return toMessage(row ?? {})
+  }
+
+  /** Makes `pid` the session's only listener. False when a live one already exists. */
+  startListening(name: string, pid: number): boolean {
+    return this.#transaction(() => {
+      const row = this.#get('SELECT listener_pid FROM sessions WHERE name = ?', name)
+      if (!row) throw new UserError(`No session named "${name}".`)
+      if (row['listener_pid'] !== null && isAlive(integer(row, 'listener_pid'))) return false
+      this.#db.prepare('UPDATE sessions SET listener_pid = ? WHERE name = ?').run(pid, name)
+      return true
+    })
+  }
+
+  /** Takes the oldest pending messages. Taking any also ends the listener's turn, atomically. */
+  receive(name: string): Message[] {
+    if (!this.#get('SELECT 1 FROM messages WHERE recipient = ? AND delivered_at IS NULL', name)) {
+      return []
+    }
+    return this.#transaction(() => {
+      const rows = this.#db
+        .prepare(
+          `UPDATE messages SET delivered_at = ? WHERE id IN (
+             SELECT id FROM messages WHERE recipient = ? AND delivered_at IS NULL ORDER BY id LIMIT ?
+           ) RETURNING *`,
+        )
+        .all(Date.now(), name, MAX_PER_DELIVERY)
+      this.#db.prepare('UPDATE sessions SET listener_pid = NULL WHERE name = ?').run(name)
+      return rows.map(toMessage).sort((a, b) => a.id - b.id)
+    })
+  }
+
+  /** The latest messages, oldest first. */
+  history(limit: number): Message[] {
+    const rows = this.#db.prepare('SELECT * FROM messages ORDER BY id DESC LIMIT ?').all(limit)
+    return rows.map(toMessage).reverse()
+  }
+
+  #get(sql: string, ...params: (string | number | null)[]): Row | undefined {
+    return this.#db.prepare(sql).get(...params)
+  }
+
+  #transaction<T>(work: () => T): T {
+    this.#db.exec('BEGIN IMMEDIATE')
+    try {
+      const result = work()
+      this.#db.exec('COMMIT')
+      return result
+    } catch (error) {
+      this.#db.exec('ROLLBACK')
+      throw error
+    }
+  }
+}

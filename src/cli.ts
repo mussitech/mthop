@@ -1,0 +1,585 @@
+#!/usr/bin/env node
+import { readFileSync } from 'node:fs'
+import { homedir } from 'node:os'
+import { basename, join } from 'node:path'
+import { text as readAll } from 'node:stream/consumers'
+import { parseArgs } from 'node:util'
+import { type Account, findAccounts, pickAccount, requireTool } from './accounts.ts'
+import { Bus, EVERYONE, type Message, TERMINAL } from './bus.ts'
+import { readConfig, writeConfig } from './config.ts'
+import { UserError } from './errors.ts'
+import { offerHandoff, setHandoff } from './handoff.ts'
+import { listen } from './listen.ts'
+import { isSignedIn, login, prepareAccount } from './login.ts'
+import { pick } from './picker.ts'
+import { render } from './prompts.ts'
+import { type Ended, resume, run } from './run.ts'
+import { oneLine } from './text.ts'
+import { type Limit, readUsage } from './usage.ts'
+
+const HELP = `mthop - let the coding agents on this machine message each other
+
+Start here:
+  mthop accounts                 See your accounts and whether they are signed in
+  mthop add <name>               Add an account: creates its profile and signs you in
+  mthop run <account>            Start a session
+  mthop resume                   Reopen a session of this folder
+
+Accounts:
+  mthop accounts                 List them
+  mthop add <name> [--dir <path>]  Add a Claude account (default: ~/.claude-<name>)
+  mthop login <account>          Sign in again
+  mthop usage                    See how much of each plan is left
+  mthop handoff                  Show what is offered when a session stops at a limit
+  mthop handoff <account> <other>...  Offer these accounts (off by default)
+  mthop handoff <account> --off  Stop offering
+
+Sessions:
+  mthop run <account> [options] [prompt] [-- <tool arguments>]
+  mthop resume                   Choose a session of this folder and reopen it
+  mthop resume <session> [options] [prompt] [-- <tool arguments>]
+  mthop peers [--json]           List them, open or closed
+
+Messages:
+  mthop send <session> <text>    Send a message
+  mthop ask <session> <text>     Send a message that needs a reply (for agents)
+  mthop reply <id> <text>        Answer a message (for agents)
+  mthop listen                   Wait for messages (for agents)
+  mthop log [-l <count>] [--json]  Show recent messages (default: 20)
+
+A <session> of "all" is every other open session. A <text> of "-" is read from stdin.
+
+Options for run:
+  -a, --agent <name>     Agent to start with, from your project or your tool's settings
+  -p, --project <path>   Project directory (default: the current one)
+  -n, --name <name>      Session name on the bus (default: <project>-<account>)
+      --new              Start over under a name that has a conversation
+      --dangerous        Skip the tool's permission prompts
+
+Options for resume:
+      --on <account>     Continue on another account of the same tool
+      --all              Choose among the sessions of every folder
+      --dangerous        Skip the tool's permission prompts
+
+Options for ask:
+      --within <minutes> When to be told that no reply came (default: 15)
+
+  -h, --help             Show this help
+  -v, --version          Show the version
+`
+
+const HOOK_WAKE_EXIT_CODE = 2
+const CANCELLED_EXIT_CODE = 130
+const USER_COMMANDS = ['run', 'resume', 'add', 'login', 'handoff']
+
+function print(line: string): void {
+  process.stdout.write(`${line}\n`)
+}
+
+function table(rows: string[][]): string {
+  const widths = (rows[0] ?? []).map((_, column) =>
+    Math.max(...rows.map((row) => row[column]?.length ?? 0)),
+  )
+  return rows
+    .map((row) =>
+      row
+        .map((cell, column) => cell.padEnd(widths[column] ?? 0))
+        .join('  ')
+        .trimEnd(),
+    )
+    .join('\n')
+}
+
+function dataDirectory(): string {
+  return process.env['MTHOP_HOME'] ?? join(homedir(), '.mthop')
+}
+
+function openBus(): Bus {
+  return new Bus(dataDirectory())
+}
+
+function ownSession(): string {
+  const name = process.env['MTHOP_SESSION']
+  if (!name) throw new UserError('This only works inside a session started with "mthop run".')
+  return name
+}
+
+/** Whether this process belongs to an earlier start of the session, which outlived its launcher. */
+function isLeftover(bus: Bus, name: string): boolean {
+  const launcher = process.env['MTHOP_LAUNCHER']
+  return launcher !== undefined && bus.session(name).pid !== Number(launcher)
+}
+
+/**
+ * Starting sessions and signing in are for the user. An agent that a message tricked must not
+ * get a new agent with fewer limits this way.
+ */
+function refuseInsideSession(command: string): void {
+  if (process.env['MTHOP_SESSION']) {
+    throw new UserError(`"mthop ${command}" is for the user, in a terminal outside a session.`)
+  }
+}
+
+function accounts() {
+  return findAccounts(homedir(), process.env['PATH'] ?? '', readConfig(dataDirectory()).accounts)
+}
+
+/** Splits off the arguments after `--`, which belong to the tool. */
+function splitArgs(args: string[]): [own: string[], extra: string[]] {
+  const split = args.indexOf('--')
+  return split === -1 ? [args, []] : [args.slice(0, split), args.slice(split + 1)]
+}
+
+async function runCommand(args: string[]): Promise<number> {
+  const [own, extraArgs] = splitArgs(args)
+  const { values, positionals } = parseArgs({
+    args: own,
+    allowPositionals: true,
+    options: {
+      agent: { type: 'string', short: 'a' },
+      project: { type: 'string', short: 'p', default: '.' },
+      name: { type: 'string', short: 'n' },
+      new: { type: 'boolean', default: false },
+      dangerous: { type: 'boolean', default: false },
+    },
+  })
+  const [account, ...prompt] = positionals
+  if (!account) throw new UserError('Choose an account: mthop run <account>. See "mthop accounts".')
+  const bus = openBus()
+  const ended = await run(bus, {
+    account: pickAccount(accounts(), account),
+    project: values.project,
+    name: values.name,
+    agent: values.agent,
+    replace: values.new,
+    dangerous: values.dangerous,
+    prompt: prompt.join(' ') || undefined,
+    extraArgs,
+  })
+  return await followHandoffs(bus, ended)
+}
+
+async function resumeCommand(args: string[]): Promise<number> {
+  const [own, extraArgs] = splitArgs(args)
+  const { values, positionals } = parseArgs({
+    args: own,
+    allowPositionals: true,
+    options: {
+      on: { type: 'string' },
+      all: { type: 'boolean', default: false },
+      dangerous: { type: 'boolean', default: false },
+    },
+  })
+  const bus = openBus()
+  const [given, ...prompt] = positionals
+  const name = given ?? (await chooseSession(bus, values.all))
+  if (!name) return CANCELLED_EXIT_CODE
+  const ended = await resume(bus, name, accounts(), values.on, {
+    dangerous: values.dangerous,
+    prompt: prompt.join(' ') || undefined,
+    extraArgs,
+  })
+  return await followHandoffs(bus, ended)
+}
+
+/**
+ * Reopens a session that stopped at a limit where the user chooses, as often as that happens.
+ * Like any resume, it starts without the earlier `--dangerous` and tool arguments.
+ */
+async function followHandoffs(bus: Bus, first: Ended): Promise<number> {
+  let ended = first
+  while (!ended.killed) {
+    const target = await offerHandoff(
+      bus,
+      ended.name,
+      readConfig(dataDirectory()).handoff,
+      openTerminal,
+    )
+    if (!target) break
+    const options = { dangerous: false, prompt: undefined, extraArgs: [] }
+    ended = await resume(bus, ended.name, accounts(), target, options)
+  }
+  return ended.exitCode
+}
+
+function openTerminal() {
+  if (!process.stdin.isTTY || !process.stdout.isTTY) return undefined
+  return { input: process.stdin, output: process.stdout }
+}
+
+function handoffCommand(args: string[]): void {
+  const { values, positionals } = parseArgs({
+    args,
+    allowPositionals: true,
+    options: { off: { type: 'boolean', default: false } },
+  })
+  const [from, ...targets] = positionals
+  const config = readConfig(dataDirectory())
+  if (!from) {
+    const rows = Object.entries(config.handoff).map(([name, to]) => [name, to.join(', ')])
+    if (rows.length > 0) print(table([['STOPPED ON', 'OFFERS'], ...rows]))
+    else print('Off. To turn it on: mthop handoff <account> <other account>...')
+    return
+  }
+  if (values.off === targets.length > 0) {
+    throw new UserError('Usage: mthop handoff <account> <other account>... | <account> --off')
+  }
+  const next = setHandoff(config, accounts(), from, targets)
+  writeConfig(dataDirectory(), next)
+  const { name } = pickAccount(accounts(), from)
+  const offered = next.handoff[name]?.join(', ')
+  print(
+    offered
+      ? `When a session of ${name} stops at a limit and you close it, mthop will offer: ${offered}.\nNothing moves until you confirm. The chosen account receives the whole conversation.`
+      : `Sessions of ${name} are no longer offered another account.`,
+  )
+}
+
+/** Shows the closed sessions, latest first. Undefined when the user cancels. */
+async function chooseSession(bus: Bus, all: boolean): Promise<string | undefined> {
+  const here = process.cwd()
+  const saved = bus.peers().filter((peer) => peer.conversation && (all || peer.cwd === here))
+  const closed = saved
+    .filter((peer) => peer.status === 'offline')
+    .sort((a, b) => b.usedAt - a.usedAt)
+  if (closed.length === 0) {
+    const open = saved.map((peer) => peer.name).join(', ')
+    const reason = open ? `Already open: ${open}.` : 'No sessions to reopen.'
+    throw new UserError(all ? reason : `${reason} For other folders: mthop resume --all`)
+  }
+  if (!process.stdin.isTTY || !process.stdout.isTTY) {
+    throw new UserError(`Choose one: mthop resume <${closed.map((peer) => peer.name).join('|')}>`)
+  }
+  const rows = table(
+    closed.map((peer) => [
+      peer.name,
+      peer.account,
+      ago(peer.usedAt),
+      ...(all ? [oneLine(peer.cwd)] : []),
+      peer.lastText ?? '',
+    ]),
+  ).split('\n')
+  const title = all ? 'Reopen a session:' : `Reopen a session of ${oneLine(basename(here))}:`
+  const index = await pick(process.stdin, process.stdout, title, rows)
+  return index === undefined ? undefined : closed[index]?.name
+}
+
+function ago(time: number): string {
+  const minutes = Math.floor((Date.now() - time) / 60_000)
+  if (minutes < 1) return 'now'
+  if (minutes < 60) return `${minutes}m ago`
+  if (minutes < 24 * 60) return `${Math.floor(minutes / 60)}h ago`
+  return `${Math.floor(minutes / (24 * 60))}d ago`
+}
+
+async function accountsCommand(args: string[]): Promise<void> {
+  parseArgs({ args })
+  const found = accounts()
+  if (found.length === 0) {
+    throw new UserError('Neither claude nor agy is installed. Install one of them first.')
+  }
+  const signedIn = await Promise.all(found.map(isSignedIn))
+  const rows = found.map(({ name, tool, home }, index) => [
+    name,
+    tool,
+    signedIn[index] ? 'yes' : `no: mthop login ${name}`,
+    home ? oneLine(home) : '(default)',
+  ])
+  print(table([['ACCOUNT', 'TOOL', 'SIGNED IN', 'DIRECTORY'], ...rows]))
+  print('\nStart a session: mthop run <account>\nAdd an account:  mthop add <name>')
+}
+
+async function usageCommand(args: string[]): Promise<void> {
+  parseArgs({ args })
+  const found = accounts()
+  if (process.stderr.isTTY) process.stderr.write('Asking each tool, this takes a few seconds...\n')
+  const usage = await Promise.all(found.map(readUsage))
+  const left = (limit: Limit | undefined) => (limit ? `${limit.percentLeft}%` : '-')
+  const rows = found.flatMap(({ name }, index) =>
+    (usage[index] ?? [{ name: 'unknown', limits: [] }]).map((group) => {
+      const short = group.limits.find((limit) => limit.window === '5h')
+      const week = group.limits.find((limit) => limit.window === 'week')
+      const label = group.name ? `${name} (${group.name})` : name
+      return [label, left(short), left(week), week?.resets ?? '']
+    }),
+  )
+  print(table([['ACCOUNT', '5H LEFT', 'WEEK LEFT', 'WEEK RESETS'], ...rows]))
+}
+
+async function addCommand(args: string[]): Promise<number> {
+  const { values, positionals } = parseArgs({
+    args,
+    allowPositionals: true,
+    options: { dir: { type: 'string' } },
+  })
+  const [name, ...rest] = positionals
+  if (!name || rest.length > 0) throw new UserError('Usage: mthop add <name> [--dir <path>]')
+  requireTool('claude')
+  const config = readConfig(dataDirectory())
+  const account = prepareAccount(name, values.dir, homedir(), config.accounts)
+  const added = { ...config.accounts, [account.name]: account.home }
+  writeConfig(dataDirectory(), { ...config, accounts: added })
+  print(`Added ${account.name} (${oneLine(account.home)}).`)
+  return await signIn(account, await isSignedIn(account))
+}
+
+async function loginCommand(args: string[]): Promise<number> {
+  const { positionals } = parseArgs({ args, allowPositionals: true })
+  const [name, ...rest] = positionals
+  if (!name || rest.length > 0) throw new UserError('Usage: mthop login <account>')
+  return await signIn(pickAccount(accounts(), name), false)
+}
+
+async function signIn(account: Account, already: boolean): Promise<number> {
+  if (!already) print(`Signing in to ${account.name}. Use the account you want for this name.`)
+  if (already || (await login(account))) {
+    print(`${account.name} is signed in. Start a session: mthop run ${account.name}`)
+    return 0
+  }
+  print(`${account.name} is not signed in yet. Try again: mthop login ${account.name}`)
+  return 1
+}
+
+function peersCommand(args: string[]): void {
+  const { values } = parseArgs({ args, options: { json: { type: 'boolean' } } })
+  const peers = openBus().peers()
+  if (values.json) {
+    // Agents read this, so it leaves out what other sessions said and where that is saved.
+    const list = peers.map(({ name, status, account, cwd }) => ({ name, status, account, cwd }))
+    print(JSON.stringify(list))
+    return
+  }
+  const self = process.env['MTHOP_SESSION']
+  const rows = peers.map((peer) => [
+    peer.name === self ? `${peer.name} (you)` : peer.name,
+    peer.status,
+    peer.account,
+    oneLine(peer.cwd),
+  ])
+  print(table([['NAME', 'STATUS', 'ACCOUNT', 'PROJECT'], ...rows]))
+}
+
+async function addressAndText(positionals: string[], usage: string): Promise<[string, string]> {
+  const [address, ...words] = positionals
+  if (!address || words.length === 0) throw new UserError(`Usage: ${usage}`)
+  const fromStdin = words.length === 1 && words[0] === '-'
+  return [address, fromStdin ? await readAll(process.stdin) : words.join(' ')]
+}
+
+function report(bus: Bus, { id, recipient }: Message): void {
+  const note = !bus.isOnline(recipient)
+    ? ' (offline: kept for its next session)'
+    : bus.session(recipient).limit === null
+      ? ''
+      : ' (stopped at a limit: kept until it continues)'
+  print(`Sent #${id} to ${recipient}${note}.`)
+}
+
+/** Posts to one session, or to every other open one. Returns the exit code. */
+function deliver(
+  bus: Bus,
+  sender: string,
+  recipient: string,
+  post: (name: string) => Message,
+): number {
+  if (recipient !== EVERYONE) {
+    report(bus, post(recipient))
+    return 0
+  }
+  const open = bus.peers().filter((peer) => peer.status !== 'offline' && peer.name !== sender)
+  if (open.length === 0) throw new UserError('No other session is open.')
+  let exitCode = 0
+  for (const { name } of open) {
+    try {
+      report(bus, post(name))
+    } catch (error) {
+      // One session that cannot take it must not keep the others from getting it.
+      if (!(error instanceof UserError)) throw error
+      process.stderr.write(`mthop: not sent to ${name}: ${error.message}\n`)
+      exitCode = 1
+    }
+  }
+  return exitCode
+}
+
+async function sendCommand(args: string[]): Promise<number> {
+  const { positionals } = parseArgs({ args, allowPositionals: true })
+  const [recipient, body] = await addressAndText(positionals, 'mthop send <name> <text>')
+  const bus = openBus()
+  const sender = process.env['MTHOP_SESSION'] ?? TERMINAL
+  return deliver(bus, sender, recipient, (name) => bus.send(sender, name, body))
+}
+
+async function askCommand(args: string[]): Promise<number> {
+  const { values, positionals } = parseArgs({
+    args,
+    allowPositionals: true,
+    options: { within: { type: 'string', default: '15' } },
+  })
+  const minutes = Number(values.within)
+  if (!(minutes > 0)) throw new UserError('--within takes a number of minutes.')
+  const [recipient, body] = await addressAndText(positionals, 'mthop ask <name> <text>')
+  const sender = ownSession()
+  const bus = openBus()
+  return deliver(bus, sender, recipient, (name) => bus.ask(sender, name, body, minutes * 60_000))
+}
+
+async function replyCommand(args: string[]): Promise<void> {
+  const { positionals } = parseArgs({ args, allowPositionals: true })
+  const [reference, body] = await addressAndText(positionals, 'mthop reply <id> <text>')
+  const id = Number(reference.replace(/^#/, ''))
+  if (!Number.isSafeInteger(id)) throw new UserError(`"${reference}" is not a message id.`)
+  const sender = ownSession()
+  const bus = openBus()
+  report(bus, bus.reply(sender, id, body))
+}
+
+function logCommand(args: string[]): void {
+  const { values } = parseArgs({
+    args,
+    options: { limit: { type: 'string', short: 'l', default: '20' }, json: { type: 'boolean' } },
+  })
+  const limit = Number(values.limit)
+  if (!Number.isInteger(limit) || limit < 1) throw new UserError('--limit takes a whole number.')
+  const messages = openBus().history(limit)
+  if (values.json) print(JSON.stringify(messages))
+  else for (const message of messages) print(logLine(message))
+}
+
+function logLine(message: Message): string {
+  const { id, sender, recipient, body, sentAt, deliveredAt, needsReply, replyTo } = message
+  const time = new Date(sentAt).toLocaleTimeString()
+  const kind = needsReply ? ' (asks)' : replyTo === null ? '' : ` (reply to #${replyTo})`
+  const state = deliveredAt === null ? ' (pending)' : ''
+  return `#${id} ${time} ${sender} -> ${recipient}${kind}${state}\n  ${body.replaceAll('\n', '\n  ')}`
+}
+
+async function listenCommand(args: string[]): Promise<void> {
+  parseArgs({ args })
+  const name = ownSession()
+  const bus = openBus()
+  if (isLeftover(bus, name)) throw new UserError('This session was started again elsewhere.')
+  const conversation = process.env['ANTIGRAVITY_CONVERSATION_ID']
+  if (conversation) bus.recordConversation(name, conversation, null)
+  const messages = await listen(bus, name)
+  if (messages.length === 0)
+    print('Not listening: another listener is active or the session ended.')
+  else print(`${render(messages)}\nRun \`mthop listen\` in the background again to keep receiving.`)
+}
+
+/** A text field of the JSON that Claude Code gives its hooks. */
+function field(input: unknown, key: string): string | undefined {
+  const value: unknown =
+    typeof input === 'object' && input ? Object.entries(input).find(([k]) => k === key)?.[1] : null
+  return typeof value === 'string' ? value : undefined
+}
+
+/** Runs as a Claude Code background hook: stderr plus exit code 2 wakes the session. */
+async function hookCommand(): Promise<number> {
+  const name = ownSession()
+  const bus = openBus()
+  if (isLeftover(bus, name)) return 0
+  const input: unknown = JSON.parse(await readAll(process.stdin))
+  if (field(input, 'hook_event_name') === 'StopFailure') {
+    bus.recordLimit(name, field(input, 'last_assistant_message') ?? 'limit reached')
+    return 0
+  }
+  const conversation = field(input, 'session_id')
+  if (conversation)
+    bus.recordConversation(
+      name,
+      conversation,
+      field(input, 'transcript_path') ?? null,
+      field(input, 'last_assistant_message'),
+    )
+
+  // After a switch of account, Claude Code first asks whether to continue. A message taken
+  // now would be lost with that screen, so wait for the copy to start or for a first turn.
+  const asking =
+    field(input, 'hook_event_name') === 'SessionStart' &&
+    conversation === process.env['MTHOP_COPIED_CONVERSATION']
+  if (asking) return 0
+
+  const messages = await listen(bus, name)
+  if (messages.length === 0) return 0
+  process.stderr.write(render(messages))
+  return HOOK_WAKE_EXIT_CODE
+}
+
+function version(): string {
+  const manifest: unknown = JSON.parse(
+    readFileSync(new URL('../package.json', import.meta.url), 'utf8'),
+  )
+  return typeof manifest === 'object' && manifest && 'version' in manifest
+    ? String(manifest.version)
+    : 'unknown'
+}
+
+async function main([command, ...args]: string[]): Promise<number> {
+  if (command && USER_COMMANDS.includes(command)) refuseInsideSession(command)
+  switch (command) {
+    case 'run':
+      return await runCommand(args)
+    case 'resume':
+      return await resumeCommand(args)
+    case 'accounts':
+      await accountsCommand(args)
+      return 0
+    case 'usage':
+      await usageCommand(args)
+      return 0
+    case 'add':
+      return await addCommand(args)
+    case 'login':
+      return await loginCommand(args)
+    case 'handoff':
+      handoffCommand(args)
+      return 0
+    case 'peers':
+      peersCommand(args)
+      return 0
+    case 'send':
+      return await sendCommand(args)
+    case 'ask':
+      return await askCommand(args)
+    case 'reply':
+      await replyCommand(args)
+      return 0
+    case 'log':
+      logCommand(args)
+      return 0
+    case 'listen':
+      await listenCommand(args)
+      return 0
+    case 'hook':
+      return await hookCommand()
+    case '-v':
+    case '--version':
+      print(version())
+      return 0
+    case undefined:
+    case '-h':
+    case '--help':
+    case 'help':
+      process.stdout.write(HELP)
+      return 0
+    default:
+      throw new UserError(`Unknown command "${command}". Run "mthop --help".`)
+  }
+}
+
+/** Errors from parseArgs are about the user's input too. */
+function isUsageError(error: unknown): error is Error {
+  return (
+    error instanceof UserError ||
+    (error instanceof Error && 'code' in error && String(error.code).startsWith('ERR_PARSE_ARGS_'))
+  )
+}
+
+try {
+  process.exitCode = await main(process.argv.slice(2))
+} catch (error) {
+  if (!isUsageError(error)) throw error
+  process.stderr.write(`mthop: ${error.message}\n`)
+  process.exitCode = 1
+}
