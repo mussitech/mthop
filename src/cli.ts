@@ -1,5 +1,5 @@
 #!/usr/bin/env node
-import { readFileSync } from 'node:fs'
+import { readFileSync, realpathSync } from 'node:fs'
 import { homedir } from 'node:os'
 import { basename, join } from 'node:path'
 import { text as readAll } from 'node:stream/consumers'
@@ -99,17 +99,36 @@ function openBus(): Bus {
   return new Bus(dataDirectory())
 }
 
+function resolveCwd(): string {
+  try {
+    return realpathSync(process.cwd())
+  } catch {
+    return process.cwd()
+  }
+}
+
 /** The session this process belongs to, under its current name. Undefined outside a session. */
 function currentSession(bus: Bus): string | undefined {
   const name = process.env['MTHOP_SESSION']
-  const launcher = process.env['MTHOP_LAUNCHER']
-  if (!name || launcher === undefined) return name
-  return bus.running(name, Number(launcher))?.name ?? name
+  if (name) {
+    const launcher = process.env['MTHOP_LAUNCHER']
+    if (launcher === undefined) return name
+    return bus.running(name, Number(launcher))?.name ?? name
+  }
+  const conversation = process.env['ANTIGRAVITY_CONVERSATION_ID']
+  if (!conversation) return undefined
+  const matched =
+    bus.findRunningByConversation(conversation) ?? bus.findUniqueRunningUnboundByCwd(resolveCwd())
+  return matched?.name
 }
 
 function ownSession(bus: Bus): string {
   const name = currentSession(bus)
   if (!name) throw new UserError('This only works inside a session started with "mthop run".')
+  const conversation = process.env['ANTIGRAVITY_CONVERSATION_ID']
+  if (!process.env['MTHOP_SESSION'] && conversation && bus.session(name).conversation === null) {
+    bus.recordConversation(name, conversation, null)
+  }
   return name
 }
 
@@ -124,7 +143,7 @@ function isLeftover(bus: Bus, name: string): boolean {
  * get a new agent with fewer limits this way.
  */
 function refuseInsideSession(command: string): void {
-  if (process.env['MTHOP_SESSION']) {
+  if (process.env['MTHOP_SESSION'] || process.env['ANTIGRAVITY_CONVERSATION_ID']) {
     throw new UserError(`"mthop ${command}" is for the user, in a terminal outside a session.`)
   }
 }

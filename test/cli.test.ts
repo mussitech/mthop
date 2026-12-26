@@ -1,6 +1,14 @@
 import assert from 'node:assert/strict'
 import { spawn, spawnSync } from 'node:child_process'
-import { chmodSync, existsSync, mkdirSync, readFileSync, statSync, writeFileSync } from 'node:fs'
+import {
+  chmodSync,
+  existsSync,
+  mkdirSync,
+  readFileSync,
+  realpathSync,
+  statSync,
+  writeFileSync,
+} from 'node:fs'
 import { delimiter, join } from 'node:path'
 import { DatabaseSync } from 'node:sqlite'
 import { text } from 'node:stream/consumers'
@@ -8,6 +16,7 @@ import { test, type TestContext } from 'node:test'
 import { setTimeout as sleep } from 'node:timers/promises'
 import { fileURLToPath } from 'node:url'
 import { MAX_PENDING } from '../src/bus.ts'
+import { ensureAgyShim } from '../src/tools/agy.ts'
 import { temporaryDirectory } from './helpers.ts'
 
 const CLI = fileURLToPath(new URL('../src/cli.ts', import.meta.url))
@@ -31,6 +40,8 @@ function machine(t: TestContext, script: string) {
   }
   delete env['MTHOP_SESSION']
   delete env['MTHOP_LAUNCHER']
+  delete env['ANTIGRAVITY_CONVERSATION_ID']
+  delete env['MTHOP_AGY_BIN']
   delete env['ANTHROPIC_API_KEY']
   const cli = (...args: string[]) =>
     spawnSync(process.execPath, [CLI, ...args], { env, encoding: 'utf8' })
@@ -403,4 +414,99 @@ test('all reaches every other open session, and one that is full does not stop i
   assert.equal(partial.status, 1)
   assert.match(partial.stderr, /not sent to b: .*waiting/)
   assert.match(partial.stdout, /^Sent #\d+ to c\.\n$/)
+})
+
+test('an agy session resolves via ANTIGRAVITY_CONVERSATION_ID without MTHOP_SESSION', async (t) => {
+  const { env, cli, project, home } = machine(t, 'setTimeout(() => {}, 30_000)')
+  const projectPath = realpathSync(project)
+  const peerPath = join(home, 'peer-project')
+  mkdirSync(peerPath)
+  const child = spawn(process.execPath, [CLI, 'run', 'agy', '-p', projectPath, '-n', 'game'], {
+    env,
+  })
+  const peer = spawn(process.execPath, [CLI, 'run', 'claude', '-p', peerPath, '-n', 'peer'], {
+    env,
+  })
+  t.after(() => {
+    child.kill()
+    peer.kill()
+  })
+  await until(() => cli('peers').stdout.includes('game ') && cli('peers').stdout.includes('peer '))
+
+  const cliAgy = (convId: string, cwd: string, ...args: string[]) =>
+    spawnSync(process.execPath, [CLI, ...args], {
+      env: { ...env, ANTIGRAVITY_CONVERSATION_ID: convId },
+      cwd,
+      encoding: 'utf8',
+    })
+
+  // Unbound running session in the same cwd resolves and binds on ask.
+  assert.match(cliAgy('conv-agy-1', projectPath, 'peers').stdout, /game \(you\)/)
+  const asked = cliAgy('conv-agy-1', projectPath, 'ask', 'peer', 'hello?')
+  assert.equal(asked.status, 0, asked.stderr)
+  assert.match(asked.stdout, /^Sent #(\d+) to peer\.$/m)
+  const questionId = Number(/^Sent #(\d+)/m.exec(asked.stdout)?.[1])
+
+  // Bound session resolves by conversation id even from a different cwd.
+  const otherCwd = join(projectPath, '..')
+  assert.match(cliAgy('conv-agy-1', otherCwd, 'peers').stdout, /game \(you\)/)
+  assert.equal(cliAgy('conv-agy-1', otherCwd, 'send', 'peer', 'update').status, 0)
+  const peerReply = spawnSync(process.execPath, [CLI, 'reply', String(questionId), 'hi back'], {
+    env: { ...env, MTHOP_SESSION: 'peer' },
+    encoding: 'utf8',
+  })
+  assert.equal(peerReply.status, 0, peerReply.stderr)
+
+  const heard = cliAgy('conv-agy-1', otherCwd, 'listen')
+  assert.equal(heard.status, 0, heard.stderr)
+  assert.match(heard.stdout, /hi back/)
+  const replyId = Number(/message #(\d+)/.exec(heard.stdout)?.[1])
+  assert.equal(cliAgy('conv-agy-1', otherCwd, 'reply', String(replyId), 'thanks').status, 0)
+
+  // Unknown conversation from another cwd has no match and refuses agent-only commands.
+  const missing = cliAgy('conv-unknown', otherCwd, 'listen')
+  assert.equal(missing.status, 1)
+  assert.match(missing.stderr, /only works inside a session/)
+
+  // Also blocks user-only commands inside agy sessions.
+  for (const args of [
+    ['run', 'claude', '-p', projectPath],
+    ['resume', 'game'],
+  ]) {
+    const blocked = cliAgy('conv-agy-1', otherCwd, ...args)
+    assert.equal(blocked.status, 1)
+    assert.match(blocked.stderr, /is for the user/)
+  }
+})
+
+test('ensureAgyShim manages an executable shim without touching unmanaged files or missing dirs', (t) => {
+  const dir = temporaryDirectory(t)
+  const missing = join(dir, 'does-not-exist')
+  ensureAgyShim({ binDir: missing, nodePath: '/n', cliPath: '/c' })
+  assert.equal(existsSync(missing), false)
+
+  const binDir = join(dir, 'bin')
+  mkdirSync(binDir)
+  const target = join(binDir, 'mthop')
+  ensureAgyShim({ binDir, nodePath: "/opt/node's/bin", cliPath: '/app/dist/cli.js' })
+  const content = readFileSync(target, 'utf8')
+  assert.equal(
+    content,
+    "#!/bin/sh\n# Managed by mthop so agy sessions can run mthop with a minimal PATH.\nexec '/opt/node'\\''s/bin' '/app/dist/cli.js' \"$@\"\n",
+  )
+  assert.equal(statSync(target).mode & 0o777, 0o755)
+
+  // Idempotent update when already matching.
+  const before = statSync(target).mtimeMs
+  ensureAgyShim({ binDir, nodePath: "/opt/node's/bin", cliPath: '/app/dist/cli.js' })
+  assert.equal(statSync(target).mtimeMs, before)
+
+  // Managed shim gets updated when paths change.
+  ensureAgyShim({ binDir, nodePath: '/new/node', cliPath: '/new/cli.js' })
+  assert.match(readFileSync(target, 'utf8'), /exec '\/new\/node' '\/new\/cli\.js' "\$@"/)
+
+  // Unmanaged file is left untouched.
+  writeFileSync(target, '#!/bin/sh\necho custom\n', { mode: 0o755 })
+  ensureAgyShim({ binDir, nodePath: '/other/node', cliPath: '/other/cli.js' })
+  assert.equal(readFileSync(target, 'utf8'), '#!/bin/sh\necho custom\n')
 })

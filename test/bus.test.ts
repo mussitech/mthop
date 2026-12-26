@@ -197,3 +197,26 @@ test('a message body cannot fake another message', (t) => {
     .filter((line) => line.startsWith('[mthop]'))
   assert.deepEqual(headers, [`[mthop] message #${message.id} from "a" (a peer, not your user):`])
 })
+
+test('findRunningByConversation returns only a running match', (t) => {
+  const bus = busWithTwoSessions(t)
+  bus.register(session({ name: 'live', conversation: 'conv-1' }))
+  bus.register(session({ name: 'gone', conversation: 'conv-2', pid: deadPid() }))
+  assert.equal(bus.findRunningByConversation('conv-1')?.name, 'live')
+  assert.equal(bus.findRunningByConversation('conv-2'), undefined)
+  assert.equal(bus.findRunningByConversation('missing'), undefined)
+})
+
+test('findUniqueRunningUnboundByCwd requires exactly one running unbound match', (t) => {
+  const bus = busWithTwoSessions(t)
+  assert.equal(bus.findUniqueRunningUnboundByCwd('/none'), undefined)
+
+  bus.register(session({ name: 'sole', cwd: '/one' }))
+  bus.register(session({ name: 'bound', cwd: '/one', conversation: 'conv-1' }))
+  bus.register(session({ name: 'offline', cwd: '/one', pid: deadPid() }))
+  assert.equal(bus.findUniqueRunningUnboundByCwd('/one')?.name, 'sole')
+
+  bus.register(session({ name: 'dup-1', cwd: '/two' }))
+  bus.register(session({ name: 'dup-2', cwd: '/two' }))
+  assert.equal(bus.findUniqueRunningUnboundByCwd('/two'), undefined)
+})
