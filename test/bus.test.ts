@@ -33,9 +33,7 @@ test('several processes can open a brand-new bus at once', async (t) => {
   const cli = fileURLToPath(new URL('../src/cli.ts', import.meta.url))
   const env = { ...process.env, MTHOP_HOME: join(temporaryDirectory(t), 'bus') }
   const errors = await Promise.all(
-    Array.from({ length: 8 }, () =>
-      text(spawn(process.execPath, [cli, 'peers'], { env }).stderr),
-    ),
+    Array.from({ length: 8 }, () => text(spawn(process.execPath, [cli, 'peers'], { env }).stderr)),
   )
   assert.deepEqual(errors, Array(8).fill(''))
 })
