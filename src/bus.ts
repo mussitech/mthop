@@ -274,6 +274,25 @@ export class Bus {
     return row && isRunning(row) ? toSession(row) : undefined
   }
 
+  /** The running session bound to `conversation`, if any. */
+  findRunningByConversation(conversation: string): Session | undefined {
+    const rows = this.#db
+      .prepare('SELECT * FROM sessions WHERE conversation = ? ORDER BY used_at DESC')
+      .all(conversation)
+    const running = rows.find(isRunning)
+    return running ? toSession(running) : undefined
+  }
+
+  /** The running session without a conversation in `cwd`, only when it is the sole match. */
+  findUniqueRunningUnboundByCwd(cwd: string): Session | undefined {
+    const rows = this.#db
+      .prepare('SELECT * FROM sessions WHERE conversation IS NULL AND cwd = ?')
+      .all(cwd)
+    const matches = rows.filter(isRunning)
+    const [match] = matches
+    return matches.length === 1 && match ? toSession(match) : undefined
+  }
+
   /** Notes that the session stopped at a limit, and tells those waiting for its reply. */
   recordLimit(name: string, limit: string): void {
     this.#transaction(() => {

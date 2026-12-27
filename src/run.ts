@@ -5,7 +5,7 @@ import { basename, join, resolve } from 'node:path'
 import { type Account, accountEnvironment, pickAccount, requireTool } from './accounts.ts'
 import { type Bus, type Session, toName } from './bus.ts'
 import { UserError } from './errors.ts'
-import { agyArgs } from './tools/agy.ts'
+import { agyArgs, ensureAgyShim } from './tools/agy.ts'
 import { claudeArgs } from './tools/claude.ts'
 import type { LaunchOptions } from './tools/tool.ts'
 import { oneLine } from './text.ts'
@@ -107,6 +107,7 @@ async function start(
   env: Record<string, string> = {},
 ): Promise<Ended> {
   const command = requireTool(account.tool)
+  if (account.tool === 'agy') ensureAgyShim()
   const args = ARGS[account.tool]({
     ...options,
     name: session.name,
