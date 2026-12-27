@@ -69,10 +69,33 @@ copy, because its history will be sent to the new one. The original stays in the
 mthop puts the copy in the other profile before that question, so it stays there if you decline.
 
 - Without `--on`, `resume` continues on the same account.
-- It works between accounts of the same tool. A Claude Code conversation cannot be opened in agy.
+- The conversation itself moves only between accounts of the same tool. For Claude Code to agy, see
+  below. An agy conversation cannot be opened in Claude Code, because agy does not export it.
 - A name holds one conversation. When you `mthop run` a name that has one, it asks whether to continue it
   or to start a new one. A conversation keeps its agent: to change the agent, start a new one. `--new` starts a new one without asking.
   The older conversation is then only in the tool's own history.
+
+## From Claude Code to agy
+
+```sh
+mthop resume api --on agy
+```
+
+agy cannot open a Claude Code conversation, so mthop starts a **new** agy conversation under the same
+name, with the same project and pending messages, and tells it to read a brief of the old one. mthop
+asks first, in a terminal, because the brief goes to agy's provider.
+
+- The brief is made on your machine, with no model call, so it works when the account is at its limit:
+  the last compaction summary, if any, and the text of your messages and Claude's after it. Over
+  about 60,000 characters, the oldest go first. Tool calls, tool output, thinking, system reminders
+  and subagents are left out. Nothing filters what was said, so a secret typed in a message is in it.
+- It is in `~/.mthop/briefs/<name>.md`, readable only by you, while the agy session is open. mthop
+  removes it when the session closes. If mthop was killed, the next brief of that name replaces it.
+- A Claude Code agent (`-a`) does not carry over. `--dangerous`, a prompt and arguments after `--`
+  work as in any resume.
+- The Claude Code conversation is not changed. The name now holds the agy one, so mthop prints the
+  command that brings the old one back:
+  `mthop run claude -n api -p '<project>' --new -- --resume <id>`.
 
 ## When a session stops at a limit
 

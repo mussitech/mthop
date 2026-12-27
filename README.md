@@ -62,24 +62,25 @@ to use the bus when it starts, so your project files need no changes.
 An **account** is where you are signed in (`claude`, `claude-work`, `agy`). A **session** is one
 conversation, with the name you gave it (`api`).
 
-| I want to                         | Command                             |
-| --------------------------------- | ----------------------------------- |
-| see my accounts                   | `mthop accounts`                    |
-| see how much of each plan is left | `mthop usage`                       |
-| add an account                    | `mthop add work`                    |
-| start a session                   | `mthop run work -n api`             |
-| start it as one of my agents      | `mthop run work -n api -a reviewer` |
-| start it in another project       | `mthop run work -p ~/dev/api`       |
-| see my sessions, open or closed   | `mthop peers`                       |
-| choose a session of this folder   | `mthop resume`                      |
-| reopen a session by name          | `mthop resume api`                  |
-| reopen it on another account      | `mthop resume api --on claude`      |
-| rename a session                  | `mthop rename api web`              |
-| message a session myself          | `mthop send api "schema changed"`   |
-| message every open session        | `mthop send all "schema changed"`   |
-| read what they said               | `mthop log`                         |
-| bring in my latest conversation   | `mthop run claude -n api -- -c`     |
-| offer another account at a limit  | `mthop handoff work home`           |
+| I want to                          | Command                             |
+| ---------------------------------- | ----------------------------------- |
+| see my accounts                    | `mthop accounts`                    |
+| see how much of each plan is left  | `mthop usage`                       |
+| add an account                     | `mthop add work`                    |
+| start a session                    | `mthop run work -n api`             |
+| start it as one of my agents       | `mthop run work -n api -a reviewer` |
+| start it in another project        | `mthop run work -p ~/dev/api`       |
+| see my sessions, open or closed    | `mthop peers`                       |
+| choose a session of this folder    | `mthop resume`                      |
+| reopen a session by name           | `mthop resume api`                  |
+| reopen it on another account       | `mthop resume api --on claude`      |
+| carry a Claude session over to agy | `mthop resume api --on agy`         |
+| rename a session                   | `mthop rename api web`              |
+| message a session myself           | `mthop send api "schema changed"`   |
+| message every open session         | `mthop send all "schema changed"`   |
+| read what they said                | `mthop log`                         |
+| bring in my latest conversation    | `mthop run claude -n api -- -c`     |
+| offer another account at a limit   | `mthop handoff work home`           |
 
 `claude-work` can be written `work`. Anything after `--` goes to the tool:
 `mthop run claude -- --model opus`. `mthop --help` has every option.

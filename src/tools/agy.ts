@@ -3,6 +3,7 @@ import { homedir } from 'node:os'
 import { join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { introduction } from '../prompts.ts'
+import { shellQuote } from '../text.ts'
 import type { LaunchOptions } from './tool.ts'
 
 const SHIM_HEADER = '#!/bin/sh\n# Managed by mthop'
@@ -11,10 +12,6 @@ export interface AgyShimOptions {
   binDir?: string
   nodePath?: string
   cliPath?: string
-}
-
-function shellQuote(value: string): string {
-  return `'${value.replaceAll("'", "'\\''")}'`
 }
 
 /**

@@ -7,6 +7,11 @@ export function visible(text: string): string {
   return text.replace(/\r\n?|[\u2028\u2029]/g, '\n').replace(HIDDEN, '')
 }
 
+/** One argument of a shell command, taken literally. */
+export function shellQuote(value: string): string {
+  return `'${value.replaceAll("'", "'\\''")}'`
+}
+
 /** The same, on a single line: for names and paths inside a table, a title or an error. */
 export function oneLine(text: string): string {
   return visible(text).replace(/\s+/g, ' ').trim()
