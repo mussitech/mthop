@@ -86,16 +86,22 @@ name, with the same project and pending messages, and tells it to read a brief o
 asks first, in a terminal, because the brief goes to agy's provider.
 
 - The brief is made on your machine, with no model call, so it works when the account is at its limit:
-  the last compaction summary, if any, and the text of your messages and Claude's after it. Over
-  about 60,000 characters, the oldest go first. Tool calls, tool output, thinking, system reminders
-  and subagents are left out. Nothing filters what was said, so a secret typed in a message is in it.
-- It is in `~/.mthop/briefs/<name>.md`, readable only by you, while the agy session is open. mthop
-  removes it when the session closes. If mthop was killed, the next brief of that name replaces it.
+  the last compaction summary, if any, the messages that compaction kept, and the text of your
+  messages, slash commands and Claude's answers after it. Over about 60,000 characters, the oldest go
+  first. Tool calls, tool output, thinking, system reminders and subagents are left out. Nothing filters what was said, so a secret typed in a message is in it.
+- Text that you took back with a rewind can still be in it: mthop reads the saved file in order and
+  does not follow its branches.
+- It is in a folder of its own under `~/.mthop/briefs`, readable only by you, while the agy session is
+  open. agy is started with `--add-dir` for that folder alone, so that it may read it. mthop removes it
+  when the session closes, and one left by a killed mthop at the next move.
 - A Claude Code agent (`-a`) does not carry over. `--dangerous`, a prompt and arguments after `--`
   work as in any resume.
 - The Claude Code conversation is not changed. The name now holds the agy one, so mthop prints the
-  command that brings the old one back:
+  command that brings the old one back, and keeps it in `~/.mthop/moved.log`:
   `mthop run claude -n api -p '<project>' --new -- --resume <id>`.
+- Going back takes the name, so the agy conversation leaves the bus. When agy reported its id, mthop
+  prints how to reopen it under another name:
+  `mthop run agy -n api-agy -p '<project>' -- --conversation <id>`.
 
 ## When a session stops at a limit
 

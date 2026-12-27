@@ -1,5 +1,13 @@
 import assert from 'node:assert/strict'
-import { chmodSync, existsSync, mkdirSync, readFileSync, statSync, writeFileSync } from 'node:fs'
+import {
+  chmodSync,
+  existsSync,
+  mkdirSync,
+  readdirSync,
+  readFileSync,
+  statSync,
+  writeFileSync,
+} from 'node:fs'
 import { delimiter, join } from 'node:path'
 import { test, type TestContext } from 'node:test'
 import type { Account } from '../src/accounts.ts'
@@ -22,7 +30,14 @@ test('a brief has the last summary and the words after it, nothing else', async 
   const brief = await readBrief(
     transcript(t, [
       said('user', 'before the summary'),
+      said('user', 'kept\u2028whole', { uuid: 'k' }),
+      {
+        type: 'system',
+        subtype: 'compact_boundary',
+        compactMetadata: { preservedMessages: { uuids: ['k'] } },
+      },
       said('user', 'the summary', { isCompactSummary: true }),
+      said('user', '<command-name>/go</command-name><command-args>now</command-args>'),
       said('user', 'the request<system-reminder>hidden</system-reminder>'),
       said('assistant', [{ type: 'thinking', thinking: 'hidden' }]),
       said('assistant', [{ type: 'tool_use', input: { command: 'hidden' } }]),
@@ -38,7 +53,7 @@ test('a brief has the last summary and the words after it, nothing else', async 
   assert.equal(
     brief?.text,
     '## Summary of the earlier part\n\nthe summary\n\n## Latest messages\n\n' +
-      '### User\n\nthe request\n\n### Assistant\n\nthe answer\n\n### User\n\ntyped while busy',
+      '### User\n\nkept\nwhole\n\n### User\n\n/go now\n\n### User\n\nthe request\n\n### Assistant\n\nthe answer\n\n### User\n\ntyped while busy',
   )
 })
 
@@ -51,6 +66,11 @@ test('a brief that is too long keeps the newest messages', async (t) => {
   assert.equal(brief.messages, 2)
   assert.doesNotMatch(brief.text, /oldest/)
   assert.match(brief.text, /newest$/)
+
+  const summary = said('user', long + long, { isCompactSummary: true })
+  const after = await readBrief(transcript(t, [summary, said('user', `${long} latest`)]))
+  assert.match(after?.text ?? '', /latest$/)
+  assert.ok((after?.text.length ?? 0) < MAX_BRIEF_CHARS + 100)
 })
 
 test('a move to agy changes nothing on no, and on yes says how to go back', async (t) => {
@@ -60,14 +80,17 @@ test('a move to agy changes nothing on no, and on yes says how to go back', asyn
   mkdirSync(join(claude, 'projects', 'slug'), { recursive: true })
   writeFileSync(saved, JSON.stringify(said('user', 'the request')))
   const seen = join(home, 'seen')
+  // Stands in for agy: notes the brief, then does what a rename and `mthop listen` would.
   writeFileSync(
     join(home, 'agy'),
     `#!${process.execPath}
-    const fs = require('node:fs'), prompt = process.argv.at(-1)
+    const fs = require('node:fs'), { DatabaseSync } = require('node:sqlite')
+    const prompt = process.argv.at(-1)
+    new DatabaseSync(${JSON.stringify(join(home, 'bus', 'bus.db'))})
+      .exec("UPDATE sessions SET name = 'web', conversation = 'agy-id'")
     const file = /Read the file (\\S+)/.exec(prompt)[1]
     fs.writeFileSync(${JSON.stringify(seen)}, file + '\\n' + (fs.statSync(file).mode & 0o777) + '\\n' + fs.readFileSync(file, 'utf8'))`,
   )
-  chmodSync(join(home, 'agy'), 0o755)
   // Each test file runs in its own process, so these need no restoring.
   process.env['PATH'] = [home, process.env['PATH']].join(delimiter)
   process.env['MTHOP_AGY_BIN'] = join(home, 'none')
@@ -91,13 +114,22 @@ test('a move to agy changes nothing on no, and on yes says how to go back', asyn
   assert.deepEqual(bus.session('api'), unchanged)
   assert.equal(existsSync(join(home, 'bus', 'briefs')), false)
 
-  assert.equal((await move(true))?.exitCode, 0)
+  // Not executable yet, so the start fails.
+  await assert.rejects(move(true), /Could not start/)
+  assert.deepEqual(bus.session('api'), unchanged)
+  assert.deepEqual(readdirSync(join(home, 'bus', 'briefs')), [])
+
+  chmodSync(join(home, 'agy'), 0o755)
+  assert.equal((await move(true))?.name, 'web')
   const [file = '', mode, ...content] = readFileSync(seen, 'utf8').split('\n')
   assert.equal(Number(mode), 0o600)
   assert.match(content.join('\n'), /the request/)
   assert.equal(existsSync(file), false)
-  assert.equal(bus.session('api').account, 'agy')
-  assert.match(String(stderr.mock.calls.at(-1)?.arguments[0]), /--new -- --resume old-id\n$/)
+  assert.equal(bus.session('web').account, 'agy')
+  const told = String(stderr.mock.calls.at(-1)?.arguments[0])
+  assert.match(told, /-n web .*--new -- --resume old-id\n/)
+  assert.match(told, /--conversation agy-id\n$/)
+  assert.match(readFileSync(join(home, 'bus', 'moved.log'), 'utf8'), /--resume old-id/)
   assert.equal(readFileSync(saved, 'utf8'), JSON.stringify(said('user', 'the request')))
   assert.equal(statSync(join(home, 'bus', 'briefs')).mode & 0o777, 0o700)
 })

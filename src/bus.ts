@@ -215,12 +215,14 @@ export class Bus {
     this.#db.close()
   }
 
-  register(session: Session): void {
+  /** Returns how to put back what the name held, for a session whose tool could not start. */
+  register(session: Session): () => void {
     assertValidName(session.name)
-    this.#transaction(() => {
+    const previous = this.#transaction(() => {
       if (this.isOnline(session.name)) {
         throw new UserError(`A session named "${session.name}" is already running.`)
       }
+      const row = this.#get('SELECT * FROM sessions WHERE name = ?', session.name)
       this.#db
         .prepare(
           'INSERT OR REPLACE INTO sessions (name, account, cwd, pid, agent, conversation, transcript, used_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?)',
@@ -235,6 +237,23 @@ export class Bus {
           session.transcript,
           Date.now(),
         )
+      return row
+    })
+    return () => {
+      this.#restore(session, previous)
+    }
+  }
+
+  /** Does nothing when another launcher has the name by now. */
+  #restore({ name, pid }: Session, previous: Row | undefined): void {
+    this.#transaction(() => {
+      const ours = this.#db.prepare('DELETE FROM sessions WHERE name = ? AND pid = ?')
+      if (ours.run(name, pid).changes === 0 || !previous) return
+      const columns = Object.keys(previous)
+      const slots = columns.map(() => '?').join(', ')
+      this.#db
+        .prepare(`INSERT INTO sessions (${columns.join(', ')}) VALUES (${slots})`)
+        .run(...Object.values(previous))
     })
   }
 
