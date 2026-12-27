@@ -1,8 +1,11 @@
 import assert from 'node:assert/strict'
+import { spawn } from 'node:child_process'
 import { statSync } from 'node:fs'
 import { join } from 'node:path'
 import { DatabaseSync } from 'node:sqlite'
+import { text } from 'node:stream/consumers'
 import { test } from 'node:test'
+import { fileURLToPath } from 'node:url'
 import { Bus, MAX_BODY_BYTES, MAX_MESSAGES_PER_MINUTE } from '../src/bus.ts'
 import { listen } from '../src/listen.ts'
 import { render } from '../src/prompts.ts'
@@ -24,6 +27,17 @@ test('keeps the bus private to its owner', (t) => {
   const directory = join(temporaryDirectory(t), 'bus')
   new Bus(directory).close()
   assert.equal(statSync(directory).mode & 0o777, 0o700)
+})
+
+test('several processes can open a brand-new bus at once', async (t) => {
+  const cli = fileURLToPath(new URL('../src/cli.ts', import.meta.url))
+  const env = { ...process.env, MTHOP_HOME: join(temporaryDirectory(t), 'bus') }
+  const errors = await Promise.all(
+    Array.from({ length: 8 }, () =>
+      text(spawn(process.execPath, [cli, 'peers'], { env }).stderr),
+    ),
+  )
+  assert.deepEqual(errors, Array(8).fill(''))
 })
 
 test('refuses a name in use and frees it when its process ends', (t) => {
