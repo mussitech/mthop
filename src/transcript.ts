@@ -12,8 +12,7 @@ export function copyTranscript(transcript: string, from: string, to: string): vo
     throw new UserError(`The conversation was never saved or was deleted: ${oneLine(transcript)}`)
   }
   // The path was reported by a hook, so make sure that it is what it should be.
-  const place = relative(realpathSync(join(from, 'projects')), realpathSync(transcript))
-  if (!/^(?!\.\.\/)[^/]+\/[^/]+\.jsonl$/.test(place)) {
+  if (!isTranscriptOf(transcript, from)) {
     throw new UserError(`Not a conversation of this account: ${oneLine(transcript)}`)
   }
   const directory = join(to, 'projects', basename(dirname(transcript)))
@@ -32,6 +31,14 @@ export function copyTranscript(transcript: string, from: string, to: string): vo
   if (extras !== transcript && existsSync(extras)) {
     cpSync(extras, target.replace(/\.jsonl$/, ''), { recursive: true })
   }
+}
+
+/** Whether the file is a saved conversation of this config directory. */
+export function isTranscriptOf(transcript: string, home: string): boolean {
+  const projects = join(home, 'projects')
+  if (!existsSync(projects) || !existsSync(transcript)) return false
+  const place = relative(realpathSync(projects), realpathSync(transcript))
+  return /^(?!\.\.\/)[^/]+\/[^/]+\.jsonl$/.test(place)
 }
 
 /** Transcripts only grow, so an older copy is the beginning of the newer one. */

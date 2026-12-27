@@ -21,6 +21,9 @@ export const EVERYONE = 'all'
 
 const RESERVED = [TERMINAL, SYSTEM, EVERYONE]
 
+const BUSY_TIMEOUT_MS = 5000
+const SQLITE_BUSY = 5
+
 /** One entry per schema version. Released entries never change; new ones are added. */
 const MIGRATIONS = [
   `
@@ -183,24 +186,41 @@ export function toName(text: string, maxLength = 64): string {
     .replace(/-+$/, '')
 }
 
+/** Unlike other statements, switching the journal mode reports busy without waiting. */
+function useWriteAheadLog(db: DatabaseSync): void {
+  const deadline = Date.now() + BUSY_TIMEOUT_MS
+  const pause = new Int32Array(new SharedArrayBuffer(4))
+  for (;;) {
+    try {
+      db.exec('PRAGMA journal_mode = WAL')
+      return
+    } catch (error) {
+      const busy = error instanceof Error && 'errcode' in error && error.errcode === SQLITE_BUSY
+      if (!busy || Date.now() >= deadline) throw error
+      Atomics.wait(pause, 0, 0, 10)
+    }
+  }
+}
+
 /** The shared mailbox: one SQLite file that every session on the machine opens directly. */
 export class Bus {
   readonly #db: DatabaseSync
 
   constructor(directory: string) {
     const file = join(directory, 'bus.db')
-    if (!existsSync(file) && !existsSync(join(directory, 'config.json'))) {
-      if (existsSync(directory) && readdirSync(directory).length > 0) {
-        throw new UserError(`${oneLine(directory)} belongs to something else. Change MTHOP_HOME.`)
-      }
+    // List first, then look for our files: another process may be creating the bus right now, and
+    // whatever it had written by the time of the listing came after the file looked for.
+    const inUse = existsSync(directory) && readdirSync(directory).length > 0
+    if (inUse && !existsSync(file) && !existsSync(join(directory, 'config.json'))) {
+      throw new UserError(`${oneLine(directory)} belongs to something else. Change MTHOP_HOME.`)
     }
     mkdirSync(directory, { recursive: true, mode: 0o700 })
     chmodSync(directory, 0o700)
     // SQLite gives its side files the mode of the main one.
     closeSync(openSync(file, 'a', 0o600))
     chmodSync(file, 0o600)
-    this.#db = new DatabaseSync(file, { timeout: 5000 })
-    this.#db.exec('PRAGMA journal_mode = WAL')
+    this.#db = new DatabaseSync(file, { timeout: BUSY_TIMEOUT_MS })
+    useWriteAheadLog(this.#db)
     this.#transaction(() => {
       const version = integer(this.#get('PRAGMA user_version') ?? {}, 'user_version')
       if (version > MIGRATIONS.length) {
@@ -215,12 +235,14 @@ export class Bus {
     this.#db.close()
   }
 
-  register(session: Session): void {
+  /** Returns how to put back what the name held, for a session whose tool could not start. */
+  register(session: Session): () => void {
     assertValidName(session.name)
-    this.#transaction(() => {
+    const previous = this.#transaction(() => {
       if (this.isOnline(session.name)) {
         throw new UserError(`A session named "${session.name}" is already running.`)
       }
+      const row = this.#get('SELECT * FROM sessions WHERE name = ?', session.name)
       this.#db
         .prepare(
           'INSERT OR REPLACE INTO sessions (name, account, cwd, pid, agent, conversation, transcript, used_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?)',
@@ -235,6 +257,23 @@ export class Bus {
           session.transcript,
           Date.now(),
         )
+      return row
+    })
+    return () => {
+      this.#restore(session, previous)
+    }
+  }
+
+  /** Does nothing when another launcher has the name by now. */
+  #restore({ name, pid }: Session, previous: Row | undefined): void {
+    this.#transaction(() => {
+      const ours = this.#db.prepare('DELETE FROM sessions WHERE name = ? AND pid = ?')
+      if (ours.run(name, pid).changes === 0 || !previous) return
+      const columns = Object.keys(previous)
+      const slots = columns.map(() => '?').join(', ')
+      this.#db
+        .prepare(`INSERT INTO sessions (${columns.join(', ')}) VALUES (${slots})`)
+        .run(...Object.values(previous))
     })
   }
 

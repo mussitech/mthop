@@ -149,7 +149,7 @@ test('resume continues the conversation on another account and leaves the origin
   )
   assert.match(cli('resume', 'api').stderr, /No session named/)
   cli('run', 'claude', '-a', 'lead', '-p', project, '-n', 'api')
-  assert.match(cli('resume', 'api', '--on', 'agy').stderr, /agy cannot open/)
+  assert.match(cli('resume', 'api', '--on', 'agy').stderr, /needs your yes.*in a terminal/)
 
   assert.equal(cli('resume', 'api', '--on', 'work').stdout, 'abc true history\n')
   const copy = join(home, '.claude-work', 'projects', 'slug')

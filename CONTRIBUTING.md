@@ -17,6 +17,7 @@ Tests use stand-ins for the real tools, so they need no account.
 | `src/config.ts`     | The config file                                   |
 | `src/accounts.ts`   | Finding accounts                                  |
 | `src/transcript.ts` | Copying a conversation to another account         |
+| `src/brief.ts`      | The brief of a conversation for another tool      |
 | `src/run.ts`        | Starting and resuming a session                   |
 | `src/cli.ts`        | Commands and output                               |
 
