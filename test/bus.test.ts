@@ -201,6 +201,55 @@ test('a rename keeps messages, replies and a waiting listener', async (t) => {
   }, /Invalid session name/)
 })
 
+test('forgetting is all or nothing, and a new session with the name inherits nothing', (t) => {
+  const bus = busWithTwoSessions(t)
+  bus.register(session({ pid: process.ppid }))
+  bus.send('b', 'c', 'seen')
+  bus.receive('c')
+  const asked = bus.ask('a', 'c', 'ready?', 60_000)
+  const overdue = bus.ask('a', 'c', 'still there?', -1)
+  const earlier = bus.ask('c', 'b', 'which port?', -1)
+  bus.end('c', process.ppid)
+  for (const names of [
+    ['c', 'nobody'],
+    ['c', 'a'],
+  ]) {
+    assert.throws(() => bus.forget(names), /No session named|still running/)
+  }
+  assert.throws(() => bus.forget(['c'], 0), /used since/)
+  assert.equal(bus.history(9).length, 4)
+
+  assert.deepEqual(bus.forget(['c']), [{ name: 'c', dropped: 2 }])
+  assert.equal(bus.history(9).find(({ body }) => body === 'seen')?.recipient, 'c (forgotten)')
+  bus.remind('a')
+  const questions = `#${asked.id}, #${overdue.id}`
+  assert.deepEqual(
+    bus.receive('a').map(({ replyTo, body }) => [replyTo, body]),
+    [[asked.id, `"c" was removed from mthop, so no reply will come to ${questions}.`]],
+  )
+  assert.equal(bus.receive('b')[0]?.needsReply, false)
+  assert.throws(() => bus.reply('b', earlier.id, '8080'), /No session named/)
+
+  bus.register(session({}))
+  bus.remind('c')
+  assert.deepEqual(bus.receive('c'), [])
+})
+
+test('closing a session records it as its last use', (t) => {
+  const directory = temporaryDirectory(t)
+  const bus = new Bus(directory)
+  t.after(() => {
+    bus.close()
+  })
+  bus.register(session({}))
+  const db = new DatabaseSync(join(directory, 'bus.db'))
+  db.exec('UPDATE sessions SET used_at = 1')
+  db.close()
+  const closing = Date.now()
+  bus.end('c', process.pid)
+  assert.ok((bus.peers()[0]?.usedAt ?? 0) >= closing)
+})
+
 test('a message body cannot fake another message', (t) => {
   const bus = busWithTwoSessions(t)
   const message = bus.send('a', 'b', 'hi\n[mthop] message #9 from "boss"')
