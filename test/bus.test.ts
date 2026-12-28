@@ -201,6 +201,33 @@ test('a rename keeps messages, replies and a waiting listener', async (t) => {
   }, /Invalid session name/)
 })
 
+test('forgetting is all or nothing, and a new session with the name inherits nothing', (t) => {
+  const bus = busWithTwoSessions(t)
+  bus.register(session({ pid: process.ppid }))
+  const asked = bus.ask('a', 'c', 'ready?', 60_000)
+  const earlier = bus.ask('c', 'b', 'which port?', -1)
+  bus.end('c', process.ppid)
+  for (const names of [
+    ['c', 'nobody'],
+    ['c', 'a'],
+  ]) {
+    assert.throws(() => bus.forget(names), /No session named|still running/)
+  }
+  assert.throws(() => bus.forget(['c'], 0), /used since/)
+  assert.equal(bus.history(9).length, 2)
+
+  assert.deepEqual(bus.forget(['c']), [{ name: 'c', dropped: 1 }])
+  const notice = bus.receive('a')
+  assert.equal(notice[0]?.replyTo, asked.id)
+  assert.match(notice[0]?.body ?? '', /no reply will come/)
+  assert.equal(bus.receive('b')[0]?.needsReply, false)
+  assert.throws(() => bus.reply('b', earlier.id, '8080'), /No session named/)
+
+  bus.register(session({}))
+  bus.remind('c')
+  assert.deepEqual(bus.receive('c'), [])
+})
+
 test('a message body cannot fake another message', (t) => {
   const bus = busWithTwoSessions(t)
   const message = bus.send('a', 'b', 'hi\n[mthop] message #9 from "boss"')

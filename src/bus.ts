@@ -301,6 +301,59 @@ export class Bus {
   }
 
   /**
+   * Removes closed sessions from the list, all of them or none, and returns how many messages
+   * were dropped undelivered for each. Those who asked one and got no answer are told. Past
+   * messages stay in the history under a name that no session can take, so that a new session
+   * with the name inherits nothing. A session used at or after `usedBefore` is not removed.
+   */
+  forget(names: string[], usedBefore = Infinity): { name: string; dropped: number }[] {
+    return this.#transaction(() => {
+      const unique = [...new Set(names)]
+      for (const name of unique) {
+        this.session(name)
+        if (this.isOnline(name)) {
+          throw new UserError(`"${name}" is still running. Close it first. Nothing was removed.`)
+        }
+        const row = this.#get('SELECT used_at FROM sessions WHERE name = ?', name)
+        if (integer(row ?? {}, 'used_at') >= usedBefore) {
+          throw new UserError(`"${name}" was used since it was listed. Nothing was removed.`)
+        }
+      }
+      return unique.map((name) => ({ name, dropped: this.#forgetOne(name, unique) }))
+    })
+  }
+
+  /** Part of the transaction of `forget`, which removes all of `leaving`. */
+  #forgetOne(name: string, leaving: string[]): number {
+    // Only an answer of its own counts: a notice of the bus may have promised a late one.
+    const unanswered = this.#db.prepare(
+      `SELECT id, sender FROM messages AS question WHERE recipient = ? AND reply_by IS NOT NULL
+       AND NOT EXISTS (SELECT 1 FROM messages WHERE reply_to = question.id AND sender = ?)`,
+    )
+    for (const row of unanswered.all(name, name)) {
+      const asker = text(row, 'sender')
+      if (leaving.includes(asker)) continue
+      if (!this.#get('SELECT 1 FROM sessions WHERE name = ?', asker)) continue
+      const body = `"${name}" was removed from mthop, so no reply will come.`
+      this.#insert(SYSTEM, asker, body, { replyTo: integer(row, 'id') })
+    }
+    const { changes } = this.#db
+      .prepare('DELETE FROM messages WHERE recipient = ? AND delivered_at IS NULL')
+      .run(name)
+    const former = `${name} (forgotten)`
+    this.#db.prepare('UPDATE messages SET recipient = ? WHERE recipient = ?').run(former, name)
+    // What it sent is still delivered, but no longer asks for a reply that could not arrive.
+    this.#db
+      .prepare(
+        `UPDATE messages SET sender = ?, reply_by = NULL,
+         needs_reply = iif(delivered_at IS NULL, 0, needs_reply) WHERE sender = ?`,
+      )
+      .run(former, name)
+    this.#db.prepare('DELETE FROM sessions WHERE name = ?').run(name)
+    return Number(changes)
+  }
+
+  /**
    * The session that launcher `pid` is running, known as `name` when it started. It may have been
    * renamed since. Undefined once it ended.
    */

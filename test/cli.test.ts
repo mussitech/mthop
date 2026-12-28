@@ -325,12 +325,30 @@ test('an agent cannot start sessions, switch accounts or sign in', (t) => {
     ['login', 'claude'],
     ['handoff', 'work', 'claude'],
     ['rename', 'api', 'web'],
+    ['forget', 'api'],
   ]) {
     const result = spawnSync(process.execPath, [CLI, ...args], { env: inside, encoding: 'utf8' })
     assert.equal(result.status, 1)
     assert.match(result.stderr, /is for the user/)
     assert.equal(result.stdout, '')
   }
+})
+
+test('forget --older removes only old closed sessions, and not without a yes', (t) => {
+  const { cli, env, project } = machine(t, '')
+  for (const name of ['old', 'recent']) cli('run', 'claude', '-p', project, '-n', name)
+  const db = new DatabaseSync(join(env['MTHOP_HOME'] ?? '', 'bus.db'))
+  const twoDaysAgo = Date.now() - 2 * 24 * 60 * 60_000
+  db.prepare("UPDATE sessions SET used_at = ? WHERE name = 'old'").run(twoDaysAgo)
+  db.close()
+
+  const unasked = cli('forget', '--older', '1')
+  assert.equal(unasked.status, 1)
+  assert.match(unasked.stderr, /add --yes/)
+  assert.match(cli('peers').stdout, /old +offline/)
+  assert.match(cli('forget', '--older', '1', '--yes').stdout, /Forgot old\..*\n.*not touched/)
+  assert.doesNotMatch(cli('peers').stdout, /^old /m)
+  assert.match(cli('peers').stdout, /recent +offline/)
 })
 
 test('never starts a tool that the project brings along', (t) => {

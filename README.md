@@ -76,6 +76,8 @@ conversation, with the name you gave it (`api`).
 | reopen it on another account       | `mthop resume api --on claude`      |
 | carry a Claude session over to agy | `mthop resume api --on agy`         |
 | rename a session                   | `mthop rename api web`              |
+| remove a closed session            | `mthop forget api`                  |
+| remove those unused for 30 days    | `mthop forget --older 30`           |
 | message a session myself           | `mthop send api "schema changed"`   |
 | message every open session         | `mthop send all "schema changed"`   |
 | read what they said                | `mthop log`                         |
@@ -113,11 +115,17 @@ they are working on and sum it up"_. Each session that answers spends tokens of 
 Messages to a session that is offline are kept for the next one with that name. The history stays in
 `~/.mthop` until you delete it.
 
+`mthop forget` removes closed sessions from the list, and the name is free again. It removes only
+mthop's record: the conversation files of each tool stay. Messages waiting for the session are
+dropped, and sessions waiting for its reply are told that none will come. Older messages stay in
+`mthop log` under `<name> (forgotten)`, and `~/.mthop/moved.log` is kept.
+
 ## Security
 
 `~/.mthop` is readable only by your user, nothing listens on the network, and the commands that start
-sessions, switch accounts or sign in refuse to run inside a session. But mthop is not a boundary
-between agents: a message can influence the agent that reads it, and what protects you is each tool's own permission system. Read
+sessions, switch accounts, sign in or delete a session refuse to run inside a session. But mthop is
+not a boundary between agents: a message can influence the agent that reads it, and what protects you
+is each tool's own permission system. Read
 [SECURITY.md](SECURITY.md) before you use `--dangerous` or broad allow rules.
 
 To let Claude Code send messages without asking, allow only these, never `Bash(mthop:*)`:

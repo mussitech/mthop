@@ -40,6 +40,8 @@ Sessions:
   mthop resume <session> [options] [prompt] [-- <tool arguments>]
   mthop rename <session> <name>  Rename a session (in an open Claude Code one: /rename)
   mthop peers [--json]           List them, open or closed
+  mthop forget <session>...      Remove closed sessions from the list
+  mthop forget --older <days> [--yes]  Remove those not used for that long
 
 Messages:
   mthop send <session> <text>    Send a message
@@ -63,6 +65,13 @@ Options for resume:
       --all              Choose among the sessions of every folder
       --dangerous        Skip the tool's permission prompts
 
+Options for forget:
+      --older <days>     Every closed session last used more than that many days ago
+      --yes              Do not ask first (needed with --older without a terminal)
+
+Forgetting removes only mthop's record: the conversation files of each tool stay. Messages
+waiting for the session are dropped.
+
 Options for ask:
       --within <minutes> When to be told that no reply came (default: 15)
 
@@ -72,7 +81,7 @@ Options for ask:
 
 const HOOK_WAKE_EXIT_CODE = 2
 const CANCELLED_EXIT_CODE = 130
-const USER_COMMANDS = ['run', 'resume', 'add', 'login', 'handoff', 'rename']
+const USER_COMMANDS = ['run', 'resume', 'add', 'login', 'handoff', 'rename', 'forget']
 
 function print(line: string): void {
   process.stdout.write(`${line}\n`)
@@ -141,7 +150,7 @@ function isLeftover(bus: Bus, name: string): boolean {
 
 /**
  * Starting sessions and signing in are for the user. An agent that a message tricked must not
- * get a new agent with fewer limits this way.
+ * get a new agent with fewer limits this way. Nor may it delete what the bus has on a session.
  */
 function refuseInsideSession(command: string): void {
   if (process.env['MTHOP_SESSION'] || process.env['ANTIGRAVITY_CONVERSATION_ID']) {
@@ -472,6 +481,58 @@ function renameCommand(args: string[]): void {
   print(`Renamed ${from} to ${to}. To reopen it: mthop resume ${to}`)
 }
 
+function forgetSessions(bus: Bus, names: string[], usedBefore?: number): void {
+  for (const { name, dropped } of bus.forget(names, usedBefore)) {
+    const note = dropped === 0 ? '' : ` Undelivered messages dropped: ${dropped}.`
+    print(`Forgot ${name}.${note}`)
+  }
+  print("Only mthop's record was removed: the conversation files of each tool were not touched.")
+}
+
+async function forgetCommand(args: string[]): Promise<number> {
+  const { values, positionals } = parseArgs({
+    args,
+    allowPositionals: true,
+    options: { older: { type: 'string' }, yes: { type: 'boolean', default: false } },
+  })
+  if ((values.older === undefined) === (positionals.length === 0)) {
+    throw new UserError('Usage: mthop forget <session>... | --older <days> [--yes]')
+  }
+  if (values.older === undefined) {
+    forgetSessions(openBus(), positionals)
+    return 0
+  }
+  const days = Number(values.older)
+  if (!(days > 0)) throw new UserError('--older takes a number of days.')
+  const usedBefore = Date.now() - days * 24 * 60 * 60_000
+  const bus = openBus()
+  // A time of 0 means that none was ever noted, so that age is unknown.
+  const old = bus
+    .peers()
+    .filter((peer) => peer.status === 'offline' && peer.usedAt > 0 && peer.usedAt < usedBefore)
+  if (old.length === 0) {
+    print(`No closed session was last used more than ${days} days ago.`)
+    return 0
+  }
+  const rows = old.map((peer) => [peer.name, peer.account, ago(peer.usedAt), oneLine(peer.cwd)])
+  print(table([['NAME', 'ACCOUNT', 'LAST USED', 'PROJECT'], ...rows]))
+  if (!values.yes) {
+    const terminal = openTerminal()
+    if (!terminal) {
+      throw new UserError('Nothing was removed. Without a terminal to ask in, add --yes.')
+    }
+    const title = [`Remove these sessions from mthop (${old.length})?`]
+    const choice = await pick(terminal.input, terminal.output, title, ['Cancel', 'Remove them'])
+    if (choice !== 1) return CANCELLED_EXIT_CODE
+  }
+  forgetSessions(
+    bus,
+    old.map((peer) => peer.name),
+    usedBefore,
+  )
+  return 0
+}
+
 async function addressAndText(positionals: string[], usage: string): Promise<[string, string]> {
   const [address, ...words] = positionals
   if (!address || words.length === 0) throw new UserError(`Usage: ${usage}`)
@@ -678,6 +739,8 @@ async function main([command, ...args]: string[]): Promise<number> {
     case 'rename':
       renameCommand(args)
       return 0
+    case 'forget':
+      return await forgetCommand(args)
     case 'send':
       return await sendCommand(args)
     case 'ask':
