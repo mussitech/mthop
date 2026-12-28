@@ -271,10 +271,10 @@ async function start(
     forget?.()
     throw error
   }
-  // A killed launcher may have no terminal left to write to.
-  if (!result.killed) forget?.()
   const name = bus.running(session.name, session.pid)?.name ?? session.name
   bus.end(name, session.pid)
+  // After the record: a killed launcher may have no terminal left, and writing to one can block.
+  if (!result.killed) forget?.()
   return { name, ...result }
 }
 
