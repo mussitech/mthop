@@ -6,6 +6,7 @@ import { DatabaseSync } from 'node:sqlite'
 import { test } from 'node:test'
 import { Bus, MAX_MESSAGES_PER_MINUTE, MAX_PENDING, MAX_PER_DELIVERY } from '../src/bus.ts'
 import { render } from '../src/prompts.ts'
+import { identifyAgy } from '../src/terminal.ts'
 import { oneLine, visible } from '../src/text.ts'
 import { busWithTwoSessions, session, temporaryDirectory } from './helpers.ts'
 
@@ -30,6 +31,20 @@ test('removes invisible text and turns every line break into a quoted line', (t)
   assert.match(render(bus.receive('b')), /\n> ab\n> \[mthop\] message #9/)
   assert.equal(visible('\u001b[31mred\u202e\r\nx'), '[31mred\nx')
   assert.equal(oneLine('/a\nfake row\u0007'), '/a fake row')
+})
+
+test('keeps a name and a folder from breaking out of the terminal sequences', () => {
+  let written = ''
+  const out = { isTTY: true, write: (text: string) => (written += text) }
+  const env = { TERM_PROGRAM: 'WarpTerminal', WARP_CLI_AGENT_PROTOCOL_VERSION: '1' }
+  identifyAgy('a\u0007\u001b]0;x\u009c', '/p;\u001b\\q', out, env)
+  assert.ok(written.includes('\u001b]0;a]0;x\u0007'))
+  assert.ok(written.includes('\u001b]777;notify;warp://cli-agent;{'))
+  assert.ok(written.includes(String.raw`"cwd":"/p\u003b\\q"`))
+
+  written = ''
+  identifyAgy('a', '/p', { ...out, isTTY: false }, env)()
+  assert.equal(written, '')
 })
 
 test('limits what can wait for a session and what it gets at once', (t) => {

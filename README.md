@@ -113,6 +113,10 @@ they are working on and sum it up"_. Each session that answers spends tokens of 
 Messages to a session that is offline are kept for the next one with that name. The history stays in
 `~/.mthop` until you delete it.
 
+In a terminal, the tab of an agy session is named after it, unless agy is set to write its own
+title. In Warp the tab also gets the Antigravity icon, with a status that stays at "in progress"
+until the session closes.
+
 ## Security
 
 `~/.mthop` is readable only by your user, nothing listens on the network, and the commands that start
