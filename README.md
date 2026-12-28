@@ -115,6 +115,10 @@ they are working on and sum it up"_. Each session that answers spends tokens of 
 Messages to a session that is offline are kept for the next one with that name. The history stays in
 `~/.mthop` until you delete it.
 
+In a terminal, the tab of an agy session is named after it, unless agy is set to write its own
+title. In Warp the tab also gets the Antigravity icon, with a status that stays at "in progress"
+until the session closes.
+
 `mthop forget` removes closed sessions from the list, and the name is free again. It removes only
 mthop's record: the conversation files of each tool stay. Messages waiting for the session are
 dropped, and sessions waiting for its reply are told that none will come. Older messages stay in

@@ -16,6 +16,7 @@ import { type Brief, readBrief } from './brief.ts'
 import { type Bus, type Session, toName } from './bus.ts'
 import { UserError } from './errors.ts'
 import { isAlive, restartedSince } from './process.ts'
+import { identifyAgy } from './terminal.ts'
 import { agyArgs, ensureAgyShim } from './tools/agy.ts'
 import { claudeArgs } from './tools/claude.ts'
 import type { LaunchOptions } from './tools/tool.ts'
@@ -256,6 +257,7 @@ async function start(
   })
   warnAboutSharedCredentials(account)
   const restore = bus.register(session)
+  const forget = account.tool === 'agy' ? identifyAgy(session.name, session.cwd) : undefined
   let result: Omit<Ended, 'name'>
   try {
     result = await runInTerminal(command, args, session.cwd, {
@@ -266,10 +268,13 @@ async function start(
     })
   } catch (error) {
     restore()
+    forget?.()
     throw error
   }
   const name = bus.running(session.name, session.pid)?.name ?? session.name
   bus.end(name, session.pid)
+  // After the record: a killed launcher may have no terminal left, and writing to one can block.
+  if (!result.killed) forget?.()
   return { name, ...result }
 }
 

@@ -19,6 +19,7 @@ Tests use stand-ins for the real tools, so they need no account.
 | `src/transcript.ts` | Copying a conversation to another account         |
 | `src/brief.ts`      | The brief of a conversation for another tool      |
 | `src/run.ts`        | Starting and resuming a session                   |
+| `src/terminal.ts`   | The tab's title and icon for agy                  |
 | `src/cli.ts`        | Commands and output                               |
 
 Two rules for changes: no runtime dependencies, and never weaken a tool's permission system on
