@@ -66,7 +66,8 @@ Options for resume:
       --dangerous        Skip the tool's permission prompts
 
 Options for forget:
-      --older <days>     Every closed session last used more than that many days ago
+      --older <days>     Every closed session whose last recorded use (start, finished turn or
+                         close) is older than that. A killed launcher records no close
       --yes              Do not ask first (needed with --older without a terminal)
 
 Forgetting removes only mthop's record: the conversation files of each tool stay. Messages
@@ -511,11 +512,11 @@ async function forgetCommand(args: string[]): Promise<number> {
     .peers()
     .filter((peer) => peer.status === 'offline' && peer.usedAt > 0 && peer.usedAt < usedBefore)
   if (old.length === 0) {
-    print(`No closed session was last used more than ${days} days ago.`)
+    print(`No closed session has a last recorded use more than ${days} days ago.`)
     return 0
   }
   const rows = old.map((peer) => [peer.name, peer.account, ago(peer.usedAt), oneLine(peer.cwd)])
-  print(table([['NAME', 'ACCOUNT', 'LAST USED', 'PROJECT'], ...rows]))
+  print(table([['NAME', 'ACCOUNT', 'LAST RECORDED USE', 'PROJECT'], ...rows]))
   if (!values.yes) {
     const terminal = openTerminal()
     if (!terminal) {

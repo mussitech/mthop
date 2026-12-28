@@ -120,6 +120,10 @@ mthop's record: the conversation files of each tool stay. Messages waiting for t
 dropped, and sessions waiting for its reply are told that none will come. Older messages stay in
 `mthop log` under `<name> (forgotten)`, and `~/.mthop/moved.log` is kept.
 
+`--older` goes by the last recorded use: a start, a finished turn or a close. A session whose launcher
+was killed, or that was closed with an older mthop, has no close time and may have been used later.
+Read the list before you confirm.
+
 ## Security
 
 `~/.mthop` is readable only by your user, nothing listens on the network, and the commands that start
