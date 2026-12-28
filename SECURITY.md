@@ -9,9 +9,9 @@ public issue. Only the latest version gets fixes.
 ## What mthop protects
 
 `~/.mthop` is readable only by your user, and nothing listens on the network. The commands that start
-sessions, switch accounts or sign in refuse to run inside a session. That stops an agent that may only
-run mthop, not one that may run any command. Senders must be on the bus, invisible characters are
-removed, and a message body cannot imitate a header.
+sessions, switch accounts, sign in or delete a session refuse to run inside a session. That stops an
+agent that may only run mthop, not one that may run any command. Senders must be on the bus,
+invisible characters are removed, and a message body cannot imitate a header.
 
 ## What it does not
 
