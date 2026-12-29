@@ -29,9 +29,21 @@ const COMMANDS = {
 const PARSERS = { claude: parseClaudeUsage, agy: parseAgyUsage }
 
 /** Asks the tool how much of the account's plan is left. Undefined when it does not say. */
-export function readUsage(account: Account): Promise<UsageGroup[] | undefined> {
+export function readUsage(
+  account: Account,
+  signal?: AbortSignal,
+): Promise<UsageGroup[] | undefined> {
   return new Promise((done) => {
-    const options = { env: accountEnvironment(account), cwd: homedir(), timeout: TIMEOUT_MS }
+    if (signal?.aborted) {
+      done(undefined)
+      return
+    }
+    const options = {
+      env: accountEnvironment(account),
+      cwd: homedir(),
+      timeout: TIMEOUT_MS,
+      ...(signal ? { signal } : {}),
+    }
     const child = execFile(
       requireTool(account.tool),
       COMMANDS[account.tool],

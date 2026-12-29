@@ -3,6 +3,7 @@ import { readFileSync, realpathSync } from 'node:fs'
 import { homedir } from 'node:os'
 import { basename, join } from 'node:path'
 import { text as readAll } from 'node:stream/consumers'
+import { fileURLToPath } from 'node:url'
 import { parseArgs } from 'node:util'
 import { type Account, findAccounts, isClaudeHome, pickAccount, requireTool } from './accounts.ts'
 import { Bus, EVERYONE, type Message, TERMINAL, toName } from './bus.ts'
@@ -11,10 +12,15 @@ import { UserError } from './errors.ts'
 import { offerHandoff, setHandoff } from './handoff.ts'
 import { listen } from './listen.ts'
 import { isSignedIn, login, prepareAccount } from './login.ts'
+import { MonitorCollector } from './monitor/collector.ts'
+import { renderOnce } from './monitor/render.ts'
+import { runMonitorTui } from './monitor/tui.ts'
+import type { FilterMode, SortKey, TimeWindow } from './monitor/types.ts'
 import { pick } from './picker.ts'
 import { render } from './prompts.ts'
 import { type Ended, needsBrief, resume, resumeFromBrief, run } from './run.ts'
 import { oneLine } from './text.ts'
+import { runUpdate } from './update.ts'
 import { type Limit, readUsage } from './usage.ts'
 
 const HELP = `mthop - let the coding agents on this machine message each other
@@ -40,6 +46,8 @@ Sessions:
   mthop resume <session> [options] [prompt] [-- <tool arguments>]
   mthop rename <session> <name>  Rename a session (in an open Claude Code one: /rename)
   mthop peers [--json]           List them, open or closed
+  mthop monitor [--once] [--json] [-w 15m|1h|today|session] [-s burn|context|idle|ram|name] [-f all|active|alerts] [--interval <sec>] [--no-quota]
+  mthop update [--check]         Check npm for a newer version and install it
   mthop forget <session>...      Remove closed sessions from the list
   mthop forget --older <days> [--yes]  Remove those not used for that long
 
@@ -76,13 +84,22 @@ waiting for the session are dropped.
 Options for ask:
       --within <minutes> When to be told that no reply came (default: 15)
 
+Options for monitor:
+      --once             Render one snapshot and exit
+      --json             Print one JSON snapshot without message bodies
+  -w, --window <win>     Burn window: 15m, 1h, today or session (default: 1h)
+  -s, --sort <key>       Sort by: burn, context, idle, ram or name (default: burn)
+  -f, --filter <mode>    Filter: all, active or alerts (default: all)
+      --interval <sec>   Refresh interval in seconds (default: 2)
+      --no-quota         Skip account plan quota polling
+
   -h, --help             Show this help
   -v, --version          Show the version
 `
 
 const HOOK_WAKE_EXIT_CODE = 2
 const CANCELLED_EXIT_CODE = 130
-const USER_COMMANDS = ['run', 'resume', 'add', 'login', 'handoff', 'rename', 'forget']
+const USER_COMMANDS = ['run', 'resume', 'add', 'login', 'handoff', 'rename', 'forget', 'update']
 
 function print(line: string): void {
   process.stdout.write(`${line}\n`)
@@ -394,7 +411,7 @@ async function usageCommand(args: string[]): Promise<void> {
   parseArgs({ args })
   const found = accounts()
   if (process.stderr.isTTY) process.stderr.write('Asking each tool, this takes a few seconds...\n')
-  const usage = await Promise.all(found.map(readUsage))
+  const usage = await Promise.all(found.map((account) => readUsage(account)))
   const left = (limit: Limit | undefined) => (limit ? `${limit.percentLeft}%` : '-')
   const rows = found.flatMap(({ name }, index) =>
     (usage[index] ?? [{ name: 'unknown', limits: [] }]).map((group) => {
@@ -443,6 +460,79 @@ async function signIn(account: Account, already: boolean): Promise<number> {
   }
   print(`${account.name} is not signed in yet. Try again: mthop login ${account.name}`)
   return 1
+}
+
+function oneOf<T extends string>(value: string, allowed: readonly T[], flag: string): T {
+  const match = allowed.find((item) => item === value)
+  if (!match) {
+    throw new UserError(`${flag} must be one of: ${allowed.join(', ')}.`)
+  }
+  return match
+}
+
+async function monitorCommand(args: string[]): Promise<number> {
+  const { values } = parseArgs({
+    args,
+    options: {
+      once: { type: 'boolean', default: false },
+      json: { type: 'boolean', default: false },
+      window: { type: 'string', short: 'w', default: '1h' },
+      sort: { type: 'string', short: 's', default: 'burn' },
+      filter: { type: 'string', short: 'f', default: 'all' },
+      interval: { type: 'string', default: '2' },
+      'no-quota': { type: 'boolean', default: false },
+    },
+  })
+  const window = oneOf<TimeWindow>(values.window, ['15m', '1h', 'today', 'session'], '--window')
+  const sort = oneOf<SortKey>(values.sort, ['burn', 'context', 'idle', 'ram', 'name'], '--sort')
+  const filter = oneOf<FilterMode>(values.filter, ['all', 'active', 'alerts'], '--filter')
+  const intervalSec = Number(values.interval)
+  if (!Number.isFinite(intervalSec) || intervalSec <= 0) {
+    throw new UserError('--interval takes a positive number of seconds.')
+  }
+  const clampedIntervalSec = Math.max(0.5, Math.min(60, intervalSec))
+
+  const bus = openBus()
+  const quota = !values['no-quota']
+  const oneShot = values.json || values.once || !process.stdout.isTTY || !process.stdin.isTTY
+  const collector = new MonitorCollector({
+    bus,
+    accounts: accounts(),
+    quota,
+    autoQuota: !oneShot,
+  })
+  try {
+    if (values.json) {
+      const snapshot = await collector.collect(window)
+      print(JSON.stringify(snapshot))
+      return 0
+    }
+    if (oneShot) {
+      const snapshot = await collector.collect(window)
+      const ttyCols = process.stdout.isTTY ? process.stdout.columns : 0
+      const envCols = Number(process.env['COLUMNS'])
+      const rawWidth =
+        ttyCols > 0 ? ttyCols : Number.isFinite(envCols) && envCols > 0 ? Math.floor(envCols) : 80
+      const width = Math.max(60, rawWidth)
+      process.stdout.write(renderOnce(snapshot, { width, sort, filter }))
+      return 0
+    }
+
+    const insideSession = Boolean(
+      process.env['MTHOP_SESSION'] || process.env['ANTIGRAVITY_CONVERSATION_ID'],
+    )
+    return await runMonitorTui({
+      collector,
+      window,
+      sort,
+      filter,
+      intervalMs: Math.round(clampedIntervalSec * 1000),
+      insideSession,
+    })
+  } finally {
+    collector.dispose()
+    bus.close()
+  }
 }
 
 function peersCommand(args: string[]): void {
@@ -705,6 +795,18 @@ async function hookCommand(): Promise<number> {
   return HOOK_WAKE_EXIT_CODE
 }
 
+async function updateCommand(args: string[]): Promise<number> {
+  const { values } = parseArgs({
+    args,
+    options: { check: { type: 'boolean', default: false } },
+  })
+  return await runUpdate({
+    currentVersion: version(),
+    packageRoot: fileURLToPath(new URL('..', import.meta.url)),
+    checkOnly: values.check,
+  })
+}
+
 function version(): string {
   const manifest: unknown = JSON.parse(
     readFileSync(new URL('../package.json', import.meta.url), 'utf8'),
@@ -737,6 +839,8 @@ async function main([command, ...args]: string[]): Promise<number> {
     case 'peers':
       peersCommand(args)
       return 0
+    case 'monitor':
+      return await monitorCommand(args)
     case 'rename':
       renameCommand(args)
       return 0
@@ -757,6 +861,8 @@ async function main([command, ...args]: string[]): Promise<number> {
       return 0
     case 'hook':
       return await hookCommand()
+    case 'update':
+      return await updateCommand(args)
     case '-v':
     case '--version':
       print(version())
