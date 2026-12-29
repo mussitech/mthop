@@ -8,19 +8,21 @@ npm link        # puts your build on PATH as `mthop`
 
 Tests use stand-ins for the real tools, so they need no account.
 
-| Path                | What is there                                     |
-| ------------------- | ------------------------------------------------- |
-| `src/bus.ts`        | The mailbox: sessions, messages, limits           |
-| `src/listen.ts`     | Waiting for messages                              |
-| `src/tools/`        | One adapter per tool: how to start it and wake it |
-| `src/login.ts`      | Adding accounts and signing in                    |
-| `src/config.ts`     | The config file                                   |
-| `src/accounts.ts`   | Finding accounts                                  |
-| `src/transcript.ts` | Copying a conversation to another account         |
-| `src/brief.ts`      | The brief of a conversation for another tool      |
-| `src/run.ts`        | Starting and resuming a session                   |
-| `src/terminal.ts`   | The tab's title and icon for agy                  |
-| `src/cli.ts`        | Commands and output                               |
+| Path                | What is there                                      |
+| ------------------- | -------------------------------------------------- |
+| `src/bus.ts`        | The mailbox: sessions, messages, limits            |
+| `src/listen.ts`     | Waiting for messages                               |
+| `src/tools/`        | One adapter per tool: how to start it and wake it  |
+| `src/login.ts`      | Adding accounts and signing in                     |
+| `src/config.ts`     | The config file                                    |
+| `src/accounts.ts`   | Finding accounts                                   |
+| `src/transcript.ts` | Copying a conversation to another account          |
+| `src/brief.ts`      | The brief of a conversation for another tool       |
+| `src/run.ts`        | Starting and resuming a session                    |
+| `src/terminal.ts`   | The tab's title and icon for agy                   |
+| `src/monitor/`      | Live terminal dashboard, host health and telemetry |
+| `src/update.ts`     | Checking npm and installing a newer release        |
+| `src/cli.ts`        | Commands and output                                |
 
 Two rules for changes: no runtime dependencies, and never weaken a tool's permission system on
 the user's behalf.

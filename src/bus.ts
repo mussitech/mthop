@@ -599,6 +599,39 @@ export class Bus {
     })
   }
 
+  /** Counts pending undelivered messages per recipient and overdue unanswered asks per sender. */
+  monitorStats(now = Date.now()): Map<string, { pending: number; overdueAsks: number }> {
+    const stats = new Map<string, { pending: number; overdueAsks: number }>()
+    const ensure = (name: string) => {
+      let entry = stats.get(name)
+      if (!entry) {
+        entry = { pending: 0, overdueAsks: 0 }
+        stats.set(name, entry)
+      }
+      return entry
+    }
+    const pendingRows = this.#db
+      .prepare(
+        'SELECT recipient, count(*) AS total FROM messages WHERE delivered_at IS NULL GROUP BY recipient',
+      )
+      .all()
+    for (const row of pendingRows) {
+      ensure(text(row, 'recipient')).pending = integer(row, 'total')
+    }
+    const overdueRows = this.#db
+      .prepare(
+        `SELECT sender, count(*) AS total FROM messages AS question
+         WHERE reply_by IS NOT NULL AND reply_by < ?
+           AND NOT EXISTS (SELECT 1 FROM messages WHERE reply_to = question.id)
+         GROUP BY sender`,
+      )
+      .all(now)
+    for (const row of overdueRows) {
+      ensure(text(row, 'sender')).overdueAsks = integer(row, 'total')
+    }
+    return stats
+  }
+
   /** The latest messages, oldest first. */
   history(limit: number): Message[] {
     const rows = this.#db.prepare('SELECT * FROM messages ORDER BY id DESC LIMIT ?').all(limit)

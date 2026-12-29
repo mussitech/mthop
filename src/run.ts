@@ -257,7 +257,16 @@ async function start(
   })
   warnAboutSharedCredentials(account)
   const restore = bus.register(session)
-  const forget = account.tool === 'agy' ? identifyAgy(session.name, session.cwd) : undefined
+  const forget =
+    account.tool === 'agy'
+      ? identifyAgy(
+          session.name,
+          session.cwd,
+          process.stdout,
+          process.env,
+          () => bus.running(session.name, session.pid)?.name ?? session.name,
+        )
+      : undefined
   let result: Omit<Ended, 'name'>
   try {
     result = await runInTerminal(command, args, session.cwd, {
@@ -268,13 +277,13 @@ async function start(
     })
   } catch (error) {
     restore()
-    forget?.()
+    forget?.(true)
     throw error
   }
   const name = bus.running(session.name, session.pid)?.name ?? session.name
   bus.end(name, session.pid)
   // After the record: a killed launcher may have no terminal left, and writing to one can block.
-  if (!result.killed) forget?.()
+  forget?.(!result.killed)
   return { name, ...result }
 }
 
