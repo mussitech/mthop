@@ -309,6 +309,7 @@ export function sortedAndFilteredRows(
   const rows: DashboardRow[] = sessions.map((session) => ({ kind: 'session', session }))
   if (filter !== 'active') {
     for (const orphan of snapshot.orphans) {
+      if (filter === 'alerts' && orphan.reason !== 'detached') continue
       rows.push({ kind: 'orphan', orphan })
     }
   }
@@ -497,6 +498,11 @@ function renderSessionRow(
   return parts.join(' ')
 }
 
+export function orphanLabel(o: OrphanProcess): string {
+  const name = `${o.tool}#${o.pid}`
+  return o.reason === 'detached' ? `orphan:${name}` : name
+}
+
 function renderOrphanRow(
   o: OrphanProcess,
   cols: ColumnLayout,
@@ -504,10 +510,14 @@ function renderOrphanRow(
   selected: boolean,
 ): string {
   const pointer = selected ? paint('▸', FG_GOLD, color) : ' '
-  const badge = o.reason === 'detached' ? paint('✕', FG_RED, color) : paint('▲', FG_RED, color)
+  const detached = o.reason === 'detached'
+  const badge = detached ? paint('✕', FG_RED, color) : paint('○', FG_MUTED, color)
   const st = `${badge} `
-  const label = `orphan:${o.tool}#${o.pid}`
-  const name = paint(padRightPlain(label, cols.nameWidth), FG_RED, color)
+  const name = paint(
+    padRightPlain(orphanLabel(o), cols.nameWidth),
+    detached ? FG_RED : FG_TEXT,
+    color,
+  )
 
   const parts = [pointer, st, name]
   if (cols.showAcc) parts.push(paint(padRightPlain(o.reason.slice(0, 6), 6), FG_MUTED, color))
@@ -534,7 +544,7 @@ function renderCompactInspector(
   if (row.kind === 'orphan') {
     const o = row.orphan
     return [
-      `${paint('Orphan', FG_AMBER, color)} ${o.tool} PID ${o.pid} · ${o.reason} · tty ${oneLine(o.tty)} · up ${formatDuration(o.elapsedSec * 1000)}`,
+      `${o.reason === 'detached' ? paint('Orphan', FG_AMBER, color) : paint('Unmanaged', FG_MUTED, color)} ${o.tool} PID ${o.pid} · ${o.reason} · tty ${oneLine(o.tty)} · up ${formatDuration(o.elapsedSec * 1000)}`,
       `${paint('Usage', FG_MUTED, color)}  CPU ${o.cpuPercent.toFixed(1)}% · RAM ${formatBytes(o.rssBytes)} · press k to send SIGTERM`,
     ]
   }
@@ -579,7 +589,11 @@ function renderExpandedInspector(
   if (row.kind === 'orphan') {
     const o = row.orphan
     return [
-      paint(`ORPHAN PROCESS · ${o.tool} (PID ${o.pid})`, BOLD + FG_GOLD, color),
+      paint(
+        `${o.reason === 'detached' ? 'ORPHAN' : 'UNMANAGED'} PROCESS · ${o.tool} (PID ${o.pid})`,
+        BOLD + FG_GOLD,
+        color,
+      ),
       `${paint('Reason', FG_MUTED, color)}  ${o.reason}   ${paint('TTY', FG_MUTED, color)} ${oneLine(o.tty)}   ${paint('Elapsed', FG_MUTED, color)} ${formatDuration(o.elapsedSec * 1000)}`,
       `${paint('CPU', FG_MUTED, color)}     ${o.cpuPercent.toFixed(1)}%   ${paint('RAM', FG_MUTED, color)} ${formatBytes(o.rssBytes)}`,
       paint('Press k to terminate with SIGTERM, or Esc to return.', FG_MUTED, color),
@@ -678,6 +692,8 @@ export function renderDashboard(
   const height = Math.max(16, viewport.height)
   const inner = width - 4
   const color = viewport.color
+  const orphanCount = snapshot.orphans.filter((o) => o.reason === 'detached').length
+  const unmanagedCount = snapshot.orphans.length - orphanCount
   const rows = sortedAndFilteredRows(snapshot, state.sort, state.filter)
   const selectedIndex =
     rows.length === 0 ? 0 : Math.max(0, Math.min(rows.length - 1, state.selectedIndex))
@@ -693,7 +709,7 @@ export function renderDashboard(
   const bgSummary =
     snapshot.totalBackgroundTasks > 0 ? ` · ${snapshot.totalBackgroundTasks} bg` : ''
   const counts = paint(
-    `${snapshot.activeSessions} active · ${snapshot.activeSubagents} subs${bgSummary} · ${snapshot.orphans.length} orphans`,
+    `${snapshot.activeSessions} active · ${snapshot.activeSubagents} subs${bgSummary} · ${orphanCount} orphans`,
     FG_MUTED,
     color,
   )
@@ -768,8 +784,9 @@ export function renderDashboard(
     // 3. Main table
     const cols = computeColumns(inner)
     const filterInfo = paint(`sort:${state.sort}  filter:${state.filter}`, FG_MUTED, color)
+    const unmanagedTitle = unmanagedCount > 0 ? `  UNMANAGED (${unmanagedCount})` : ''
     const secTitle = paint(
-      `SESSIONS (${snapshot.sessions.length})  ORPHANS (${snapshot.orphans.length})`,
+      `SESSIONS (${snapshot.sessions.length})${unmanagedTitle}  ORPHANS (${orphanCount})`,
       BOLD + FG_GOLD,
       color,
     )

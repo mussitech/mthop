@@ -96,7 +96,9 @@ Sessions started without mthop are not on the bus. More about resuming, moving a
 
 `mthop monitor` opens a local terminal dashboard showing host health (CPU, RAM, swap, load, memory
 pressure on macOS), running sessions, active subagents, estimated API-equivalent burn rate, context
-fill, cache hit ratio, bus backlogs, account quotas and orphaned `claude`/`agy` processes.
+fill, cache hit ratio, bus backlogs, account quotas and `claude`/`agy` processes that
+are not on the bus: _unmanaged_ ones run in a terminal without mthop, and _orphans_ lost the program
+that started them.
 
 ```sh
 mthop monitor                 # interactive TUI (updates every 2s)

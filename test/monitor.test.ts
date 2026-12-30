@@ -21,6 +21,7 @@ import {
   type DashboardState,
   renderDashboard,
   renderOnce,
+  sortedAndFilteredRows,
   stripAnsi,
   visibleWidth,
 } from '../src/monitor/render.ts'
@@ -236,6 +237,39 @@ test('process parser, tree aggregation and orphan detection', () => {
   assert.equal(detached.tool, 'claude')
   assert.equal(unmanaged.reason, 'unmanaged')
   assert.equal(unmanaged.tool, 'agy')
+})
+
+test('orphans are only processes whose parent died, not those of a live program', () => {
+  const ps = [
+    '    1     0   0.0   10240 ?        10:00:00 /sbin/init',
+    '  900     1   0.0   10240 ?        10:00:00 /usr/lib/systemd/systemd --user',
+    // Live parents without a terminal: a browser bridge and the worker of a plugin
+    '  910   900   1.0  204800 ?        01:00:00 /opt/brave.com/brave/brave',
+    '  911   910   0.0   56320 ?           35:00 /home/u/.local/bin/claude --chrome-native-host',
+    '  920   900   0.1   81920 ?        01:00:00 /home/u/.bun/bin/bun /home/u/.claude/plugins/claude-mem/worker.cjs',
+    '  921   920   0.1  163840 ?           07:00 /home/u/.local/bin/claude --output-format stream-json',
+    // Started by hand in a terminal
+    '  930   900   0.5  102400 ?        01:00:00 /opt/warp/warp',
+    '  931   930   0.0    5120 pts/1    01:00:00 bash --rcfile /dev/fd/63',
+    '  932   931   0.5  307200 pts/1       39:00 claude --continue',
+    // Adopted by the user manager, directly and through a wrapper shell
+    '  940   900   0.1  102400 ?           20:00 /home/u/.local/bin/claude --resume',
+    '  950   900   0.0    2048 ?           20:00 /bin/bash -c claude -p hi',
+    '  951   950   0.1   92160 ?           20:00 claude -p hi',
+    // The terminal closed, but the process still names it
+    '  960   900   0.1   81920 pts/7       20:00 /home/u/.local/bin/agy',
+  ].join('\n')
+
+  const orphans = detectOrphans(parsePsOutput(ps), [])
+  assert.deepEqual(
+    orphans.map((o) => [o.pid, o.reason]),
+    [
+      [940, 'detached'],
+      [951, 'detached'],
+      [960, 'detached'],
+      [932, 'unmanaged'],
+    ],
+  )
 })
 
 test('collectSessionTree extracts real background tasks and excludes tool infrastructure', () => {
@@ -753,6 +787,31 @@ test('renderer aligns box borders at 80 and 120 cols with and without ANSI color
 
   const once = renderOnce(snap, { width: 100, color: false })
   assert.ok(once.endsWith('\n'))
+})
+
+test('unmanaged sessions are listed apart from orphans and are not alerts', () => {
+  const snap = sampleSnapshot()
+  snap.orphans.push({
+    pid: 8888,
+    tool: 'claude',
+    tty: 'pts/1',
+    elapsedSec: 600,
+    cpuPercent: 0.2,
+    rssBytes: 300 * MIB,
+    reason: 'unmanaged',
+  })
+
+  const all = renderOnce(snap, { width: 118, color: false })
+  assert.match(all, /1 orphans/)
+  assert.match(all, /UNMANAGED \(1\) {2}ORPHANS \(1\)/)
+  assert.match(all, /✕ +orphan:claude#9999/)
+  assert.match(all, /○ +claude#8888/)
+
+  const rows = sortedAndFilteredRows(snap, 'burn', 'alerts')
+  assert.deepEqual(
+    rows.flatMap((row) => (row.kind === 'orphan' ? [row.orphan.pid] : [])),
+    [9999],
+  )
 })
 
 test('CLI monitor --json and --once succeed without exposing conversation body text', (t) => {

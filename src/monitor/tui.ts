@@ -1,6 +1,11 @@
 import { oneLine } from '../text.ts'
 import type { MonitorCollector } from './collector.ts'
-import { type DashboardState, renderDashboard, sortedAndFilteredRows } from './render.ts'
+import {
+  type DashboardState,
+  orphanLabel,
+  renderDashboard,
+  sortedAndFilteredRows,
+} from './render.ts'
 import type { FilterMode, MonitorSnapshot, SortKey, TimeWindow } from './types.ts'
 
 const ALT_ENTER = '\x1b[?1049h'
@@ -303,7 +308,7 @@ export async function runMonitorTui(options: MonitorTuiOptions): Promise<number>
           if (selected.orphan.pid <= 0) return
           state.killPrompt = {
             kind: 'orphan',
-            label: `orphan:${selected.orphan.tool}#${selected.orphan.pid}`,
+            label: orphanLabel(selected.orphan),
             pid: selected.orphan.pid,
           }
         }
