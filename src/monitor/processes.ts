@@ -370,6 +370,32 @@ function isEditorOrHelper(proc: ProcessEntry): boolean {
   )
 }
 
+function hasTerminal(proc: ProcessEntry): boolean {
+  return proc.tty !== '?' && proc.tty !== '??'
+}
+
+// On Linux the systemd user manager adopts processes whose parent died, instead of PID 1.
+function isReaper(proc: ProcessEntry): boolean {
+  return proc.pid === 1 || (displayName(proc) === 'systemd' && /\s--user\b/.test(proc.args))
+}
+
+function lostItsParent(proc: ProcessEntry, byPid: Map<number, ProcessEntry>): boolean {
+  let current = proc
+  const visited = new Set<number>()
+  while (!visited.has(current.pid)) {
+    visited.add(current.pid)
+    if (current.ppid === 1) return true
+    const parent = byPid.get(current.ppid)
+    if (!parent) return false
+    if (isReaper(parent)) return true
+    // A shell that only wraps the command can outlive whoever started it. With a terminal, the
+    // shell is the user's own.
+    if (hasTerminal(proc) || !isWrapperProcess(parent)) return false
+    current = parent
+  }
+  return false
+}
+
 export function detectOrphans(
   procs: ProcessEntry[],
   managedRootPids: Iterable<number>,
@@ -389,6 +415,7 @@ export function detectOrphans(
     }
   }
 
+  const byPid = new Map(procs.map((proc) => [proc.pid, proc]))
   const orphans: OrphanProcess[] = []
   for (const proc of procs) {
     if (managedPids.has(proc.pid)) continue
@@ -396,8 +423,9 @@ export function detectOrphans(
     if (isEditorOrHelper(proc)) continue
     const tool = classifyCliTool(proc)
     if (!tool) continue
-    const reason =
-      proc.tty === '??' || proc.tty === '?' || proc.ppid === 1 ? 'detached' : 'unmanaged'
+    const detached = lostItsParent(proc, byPid)
+    // Without a terminal but with a live parent, it belongs to that program: a browser, a plugin.
+    if (!detached && !hasTerminal(proc)) continue
     orphans.push({
       pid: proc.pid,
       tool,
@@ -405,10 +433,15 @@ export function detectOrphans(
       elapsedSec: proc.elapsedSec,
       cpuPercent: proc.cpuPercent,
       rssBytes: proc.rssBytes,
-      reason,
+      reason: detached ? 'detached' : 'unmanaged',
     })
   }
 
-  orphans.sort((a, b) => b.rssBytes - a.rssBytes || b.elapsedSec - a.elapsedSec)
+  orphans.sort(
+    (a, b) =>
+      Number(b.reason === 'detached') - Number(a.reason === 'detached') ||
+      b.rssBytes - a.rssBytes ||
+      b.elapsedSec - a.elapsedSec,
+  )
   return orphans
 }

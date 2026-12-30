@@ -437,13 +437,14 @@ export class MonitorCollector {
       }
     }
 
-    if (orphans.length > 0) {
-      const totalRss = orphans.reduce((sum, o) => sum + o.rssBytes, 0)
+    const detached = orphans.filter((o) => o.reason === 'detached')
+    if (detached.length > 0) {
+      const totalRss = detached.reduce((sum, o) => sum + o.rssBytes, 0)
       alerts.push({
-        level: orphans.some((o) => o.reason === 'detached') ? 'critical' : 'warn',
+        level: 'critical',
         code: 'orphans',
         subject: 'orphans',
-        message: `${orphans.length} orphan${orphans.length === 1 ? '' : 's'} (${formatMiB(totalRss)})`,
+        message: `${detached.length} orphan${detached.length === 1 ? '' : 's'} (${formatMiB(totalRss)})`,
       })
     }
 
