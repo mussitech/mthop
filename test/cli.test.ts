@@ -267,7 +267,9 @@ test('--merge-settings adds hooks to those of mthop, in a private file', posix, 
   assert.notEqual(failed.status, 0)
   assert.deepEqual(readdirSync(join(home, 'bus', 'settings')), [])
 
-  assert.notEqual(cli('run', 'agy', '--merge-settings', file).status, 0)
+  const agy = cli('run', 'agy', '--merge-settings', file)
+  assert.notEqual(agy.status, 0)
+  assert.match(agy.stderr, /cannot run/)
   writeFileSync(file, JSON.stringify({ hooks: { Stop: ownStop } }))
   assert.notEqual(cli('run', 'claude', '--merge-settings', file).status, 0)
   writeFileSync(file, JSON.stringify({ hooks: {}, disableAllHooks: true, secret: 'hidden' }))

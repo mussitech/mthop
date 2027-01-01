@@ -90,6 +90,8 @@ conversation, with the name you gave it (`api`).
 | offer another account at a limit    | `mthop handoff work home`           |
 | check for or install an update      | `mthop update [--check]`            |
 
+On Windows, `mthop update` does not run npm: it names the npm command to type.
+
 For programs, `mthop usage --json` prints one entry per account, group and window, with
 `percent_left` and `resets_at` in epoch milliseconds (`null` when the tool did not say it
 unambiguously). An account that could not be read, or a group with no known limit, has one entry with
@@ -144,7 +146,7 @@ After `/bg`, the session leaves the bus and the merged file is removed: do not c
 pressure on macOS), running sessions, active subagents, estimated API-equivalent burn rate, context
 fill, cache hit ratio, bus backlogs, account quotas and `claude`/`agy` processes that
 are not on the bus: _unmanaged_ ones run in a terminal without mthop, and _orphans_ lost the program
-that started them.
+that started them. On Windows, no processes are listed.
 
 ```sh
 mthop monitor                 # interactive TUI (updates every 2s)

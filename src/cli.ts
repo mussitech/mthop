@@ -82,6 +82,7 @@ Sessions:
   mthop peers [--json]           List them, open or closed
   mthop monitor [--once] [--json] [-w 15m|1h|today|session] [-s burn|context|idle|ram|name] [-f all|active|alerts] [--interval <sec>] [--no-quota]
   mthop update [--check]         Check npm for a newer version and install it
+                                 (on Windows, it names the npm command)
   mthop forget <session>...      Remove closed sessions from the list
   mthop forget --older <days> [--yes]  Remove those not used for that long
 
