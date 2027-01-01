@@ -7,12 +7,12 @@ import { type Message, SYSTEM, TERMINAL } from './bus.ts'
  * pipes ASCII unless told otherwise. The BOM and CRLF it may add are dropped with the message's.
  */
 const WINDOWS_TEXT = `Write - where the text goes and ALWAYS pass the text on stdin, never as an argument: Windows would read it again as a command.
-In PowerShell, with no line of the text starting with '@:
+In PowerShell, if a line of the text starts with a single quote of any kind, straight or curly (' \u2018 \u2019 \u201A \u201B), followed by @, put a space before it:
 $OutputEncoding = [Text.UTF8Encoding]::new($false)
 @'
 the text
 '@ | mthop reply 5 -
-In bash, with no line of the text being EOF:
+In bash, if a line of the text is exactly EOF, use another word in both places:
 mthop reply 5 - <<'EOF'
 the text
 EOF`

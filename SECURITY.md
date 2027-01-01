@@ -20,7 +20,9 @@ folder moved there with its old permissions. A waiting session opens a named pip
 content: another user who takes its name first, or connects to it, can at most cause an extra look at
 the bus or leave the session to its check every second. Windows file sharing can also reach a named
 pipe from another computer, for someone who can sign in to this one: they too can at most cause that
-look, and learn that mthop runs.
+look or leave the session to its check every second, and learn that mthop runs.
+Sessions on Windows start with `NoDefaultCurrentDirectoryInExePath`, so cmd finds a program of the
+current folder only when it is written with `.\`.
 
 On Windows, `mthop` can run through a `.cmd` file, both the one npm installs and the one mthop writes
 for agy, and cmd.exe reads its arguments again: `"`, `|`, `<`, `>`, `^`, `&` or `%` in a message can

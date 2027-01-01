@@ -45,6 +45,9 @@ interface Shim {
  * Undefined when the paths cannot be written safely. On Windows, a batch file runs from both cmd
  * and PowerShell. cmd reads the arguments it is given again, so `&` or `%` in them may act there,
  * as with the scripts npm installs.
+ *
+ * shortcut: an unbalanced `"` in the arguments swallows the exit part of the line; revisit if mthop
+ * can run on Windows without a batch file.
  */
 function shimFor(nodePath: string, cliPath: string): Shim | undefined {
   if (process.platform !== 'win32') {
