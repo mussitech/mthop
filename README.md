@@ -105,6 +105,7 @@ before you send it a signal.
 To remove closed sessions you listed, note the time in epoch milliseconds just before you run
 `mthop peers --json`, then run `mthop forget --unused-since <that time> -- <names>`: if the
 `used_at` of any of them is at or after it, nothing is removed and the command fails.
+A rename is not a use, so a listed name may by then belong to another session.
 
 To reopen a session from a program, give `--session=<name>` and `--prompt=<text>`, each as one
 argument. The text of `--prompt` is taken literally, even when it looks like an option, and it cannot

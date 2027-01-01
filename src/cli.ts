@@ -837,8 +837,9 @@ async function forgetCommand(args: string[]): Promise<number> {
       'Usage: mthop forget [--unused-since <ms>] <session>... | --older <days> [--yes]',
     )
   }
-  if (since !== undefined && !(/^[1-9]\d*$/.test(since) && Number.isSafeInteger(Number(since)))) {
-    throw new UserError('--unused-since takes a whole positive number of epoch milliseconds.')
+  // A later time, such as one in microseconds, would turn the check off.
+  if (since !== undefined && !(/^[1-9]\d*$/.test(since) && Number(since) <= Date.now())) {
+    throw new UserError('--unused-since takes a time in epoch milliseconds, not in the future.')
   }
   if (values.older === undefined) {
     forgetSessions(openBus(), positionals, since === undefined ? undefined : Number(since))
@@ -1275,7 +1276,8 @@ try {
   if (!isUsageError(error)) throw error
   // Programs that send as the user, or forget with a time, read the refusal as one line.
   const program =
-    process.argv[2] === 'user' || process.argv.some((arg) => arg.startsWith('--unused-since'))
+    process.argv[2] === 'user' ||
+    (process.argv[2] === 'forget' && process.argv.some((arg) => arg.startsWith('--unused-since')))
   const why = program ? oneLine(error.message) : visible(error.message)
   process.stderr.write(`mthop: ${why}\n`)
   process.exitCode = 1
