@@ -14,7 +14,8 @@ import {
 } from 'node:fs'
 import { connect, createServer, type Server } from 'node:net'
 import { join } from 'node:path'
-import { DatabaseSync } from 'node:sqlite'
+import type { Bus } from './bus.ts'
+import type { DataFolder } from './private.ts'
 import { isAlive } from './process.ts'
 
 const FOLDER = 'wake'
@@ -36,6 +37,8 @@ export interface Doorbell {
 
 /** The one place that decides where a listener is reached. Null when it cannot be. */
 function address(directory: string, pid: number): string | null {
+  // There is no socket on Windows yet: listeners there watch the bus and look in time.
+  if (process.platform === 'win32') return null
   const path = join(directory, FOLDER, `${pid}.sock`)
   return Buffer.byteLength(path) > MAX_PATH_BYTES ? null : path
 }
@@ -190,7 +193,7 @@ function watchBus(directory: string, onChange: () => void) {
 }
 
 /** Never fails: without a socket or a watch, `wait` still returns after its time. */
-export async function openDoorbell(directory: string): Promise<Doorbell> {
+export async function openDoorbell({ path: directory }: DataFolder): Promise<Doorbell> {
   let rung = false
   let closed = false
   let wake: (() => void) | undefined
@@ -229,26 +232,15 @@ export async function openDoorbell(directory: string): Promise<Doorbell> {
   }
 }
 
-/** The pid listening for a session, read without the means to change the bus. */
-function listenerOf(directory: string, name: string): number | undefined {
-  const db = new DatabaseSync(join(directory, 'bus.db'), { readOnly: true, timeout: KNOCK_MS })
-  try {
-    const row = db.prepare('SELECT listener_pid FROM sessions WHERE name = ?').get(name)
-    const pid = row?.['listener_pid']
-    return typeof pid === 'number' ? pid : undefined
-  } finally {
-    db.close()
-  }
-}
-
 /**
  * Tells the listener of `recipient` to look at the bus. Call it after the message is committed.
  * Never fails: a listener that cannot be reached looks by itself.
  */
-export async function ring(directory: string, recipient: string): Promise<void> {
+export async function ring(bus: Bus, recipient: string): Promise<void> {
   try {
-    const pid = listenerOf(directory, recipient)
+    const pid = bus.listener(recipient)
     if (pid === undefined) return
+    const directory = bus.folder.path
     const path = address(directory, pid)
     if (path && isOwnFolder(join(directory, FOLDER)) && entry(path)?.isSocket()) await knock(path)
   } catch {

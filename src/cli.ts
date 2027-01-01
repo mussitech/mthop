@@ -15,6 +15,7 @@ import {
 } from './accounts.ts'
 import { assertValidName, Bus, EVERYONE, type Message, TERMINAL, toName } from './bus.ts'
 import { readConfig, writeConfig } from './config.ts'
+import { ring } from './doorbell.ts'
 import { UserError } from './errors.ts'
 import { offerHandoff, setHandoff } from './handoff.ts'
 import { listen } from './listen.ts'
@@ -716,22 +717,28 @@ function report(bus: Bus, { id, recipient }: Message, address = recipient): void
 }
 
 /** Posts to one session, or to every other open one. Returns the exit code. */
-function deliver(
+async function deliver(
   bus: Bus,
   sender: string,
   recipient: string,
   post: (name: string) => Message,
-): number {
+): Promise<number> {
   if (recipient !== EVERYONE) {
-    report(bus, post(recipient), recipient)
+    const message = post(recipient)
+    report(bus, message, recipient)
+    await ring(bus, message.recipient)
     return 0
   }
   const open = bus.peers().filter((peer) => peer.status !== 'offline' && peer.name !== sender)
   if (open.length === 0) throw new UserError('No other session is open.')
   let exitCode = 0
+  // Rung together, so that a listener that does not answer holds up no other.
+  const rings: Promise<void>[] = []
   for (const { name } of open) {
     try {
-      report(bus, post(name))
+      const message = post(name)
+      rings.push(ring(bus, message.recipient))
+      report(bus, message)
     } catch (error) {
       // One session that cannot take it must not keep the others from getting it.
       if (!(error instanceof UserError)) throw error
@@ -739,6 +746,7 @@ function deliver(
       exitCode = 1
     }
   }
+  await Promise.all(rings)
   return exitCode
 }
 
@@ -747,7 +755,7 @@ async function sendCommand(args: string[]): Promise<number> {
   const [recipient, body] = await addressAndText(positionals, 'mthop send <name> <text>')
   const bus = openBus()
   const sender = currentSession(bus) ?? TERMINAL
-  return deliver(bus, sender, recipient, (name) => bus.send(sender, name, body))
+  return await deliver(bus, sender, recipient, (name) => bus.send(sender, name, body))
 }
 
 async function askCommand(args: string[]): Promise<number> {
@@ -761,7 +769,9 @@ async function askCommand(args: string[]): Promise<number> {
   const [recipient, body] = await addressAndText(positionals, 'mthop ask <name> <text>')
   const bus = openBus()
   const sender = ownSession(bus)
-  return deliver(bus, sender, recipient, (name) => bus.ask(sender, name, body, minutes * 60_000))
+  return await deliver(bus, sender, recipient, (name) =>
+    bus.ask(sender, name, body, minutes * 60_000),
+  )
 }
 
 async function replyCommand(args: string[]): Promise<void> {
@@ -771,7 +781,9 @@ async function replyCommand(args: string[]): Promise<void> {
   if (!Number.isSafeInteger(id)) throw new UserError(`"${reference}" is not a message id.`)
   const bus = openBus()
   const sender = ownSession(bus)
-  report(bus, bus.reply(sender, id, body))
+  const message = bus.reply(sender, id, body)
+  report(bus, message)
+  await ring(bus, message.recipient)
 }
 
 function logCommand(args: string[]): void {

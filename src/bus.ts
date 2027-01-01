@@ -653,6 +653,14 @@ export class Bus {
     return toMessage(row ?? {})
   }
 
+  /** The pid noted as waiting for the session's messages, if any. It may have ended since. */
+  listener(name: string): number | undefined {
+    const pid = this.#get('SELECT listener_pid FROM sessions WHERE name = ?', name)?.[
+      'listener_pid'
+    ]
+    return typeof pid === 'number' ? pid : undefined
+  }
+
   /** Makes `pid` the session's only listener. False when a live one already exists. */
   startListening(name: string, pid: number): boolean {
     return this.#transaction(() => {

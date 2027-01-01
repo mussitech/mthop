@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict'
 import { spawn, spawnSync } from 'node:child_process'
+import { once } from 'node:events'
 import {
   chmodSync,
   copyFileSync,
@@ -141,6 +142,63 @@ test('the hook wakes a running session with the message', posix, async (t) => {
   assert.equal(code, 2)
   assert.match(stderr, /from a terminal \(.*answer here\):\n> schema changed/)
 })
+
+/**
+ * Leaves a listener nothing but the ring: no watch of the bus, and its regular check comes too late
+ * for the test. It says on stderr when it has looked and starts to wait.
+ */
+const ONLY_RINGS = `data:text/javascript,${encodeURIComponent(`
+  import fs from 'node:fs'
+  import { syncBuiltinESMExports } from 'node:module'
+  fs.watch = () => { throw new Error('no watch') }
+  syncBuiltinESMExports()
+  const later = globalThis.setTimeout
+  globalThis.setTimeout = (done, ms) => {
+    if (ms !== 1000) return later(done, ms)
+    process.stderr.write('waiting')
+    return later(done, 600_000)
+  }
+`)}`
+
+test(
+  'a question and its reply ring the listener that waits for them',
+  {
+    timeout: 30_000,
+    skip: process.platform === 'win32' && 'there is no socket on Windows yet',
+  },
+  async (t) => {
+    const stand = machine(t, '')
+    const { env } = stand
+    for (const name of ['a', 'b']) closedSession(stand, { name, pid: process.pid })
+    const as = (name: string) => ({
+      env: { ...env, MTHOP_SESSION: name },
+      encoding: 'utf8' as const,
+    })
+    const waitingFor = async (name: string) => {
+      const child = spawn(process.execPath, ['--import', ONLY_RINGS, CLI, 'listen'], as(name))
+      t.after(() => child.kill())
+      const output = text(child.stdout)
+      // Node may warn on stderr first, so look for the word itself.
+      let said = ''
+      while (!said.includes('waiting')) {
+        said += String(await once(child.stderr, 'data', { signal: t.signal }))
+      }
+      return { child, output }
+    }
+    const received = async ({ child, output }: Awaited<ReturnType<typeof waitingFor>>) => {
+      await once(child, 'exit', { signal: t.signal })
+      return await output
+    }
+
+    const asked = await waitingFor('b')
+    spawnSync(process.execPath, [CLI, 'ask', 'b', 'ready?'], as('a'))
+    assert.match(await received(asked), /> ready\?/)
+
+    const answered = await waitingFor('a')
+    spawnSync(process.execPath, [CLI, 'reply', '1', 'yes'], as('b'))
+    assert.match(await received(answered), /> yes/)
+  },
+)
 
 test('resume continues the conversation on another account and leaves the original', posix, (t) => {
   // This stand-in saves a conversation and reports it the way Claude Code does.
