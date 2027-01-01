@@ -244,6 +244,122 @@ function agySession(stand: ReturnType<typeof machine>): void {
   closedSession(stand, { name: 'api', account: 'agy', conversation: 'id' })
 }
 
+test('usage --json has an entry for an account that could not be read', posix, (t) => {
+  // This stand-in answers as Claude Code, and fails as agy.
+  const { cli } = machine(
+    t,
+    `if (process.argv[2] === 'usage') { console.log('raw tool output'); process.exit(1) }
+    console.log('Current session: 5% used')`,
+  )
+  const { status, stdout, stderr } = cli('usage', '--json')
+  assert.equal(status, 0, stderr)
+  const read = { tool: 'claude', group: '', window: '5h', percent_left: 95 }
+  const rest = { resets: '', resets_at: null, read_at: 0 }
+  assert.deepEqual(JSON.parse(stdout.replace(/"read_at":\d+/g, '"read_at":0')), [
+    { account: 'claude', ...read, ...rest, error: null },
+    { account: 'claude-work', ...read, ...rest, error: null },
+    {
+      account: 'agy',
+      tool: 'agy',
+      group: '',
+      window: null,
+      percent_left: null,
+      ...rest,
+      error: 'the tool did not report its usage',
+    },
+  ])
+
+  const none = machine(t, 'process.exit(1)').cli('usage', '--json')
+  assert.equal(none.status, 1, none.stderr)
+  assert.match(none.stdout, /^\[\{"account":"claude",.*\}\]\n$/)
+})
+
+test('peers --json says what can be reopened, and nothing private', (t) => {
+  const stand = machine(t, '')
+  const { cli, project, home } = stand
+  const saved = { conversation: 'private-id', transcript: '/private/file' }
+  closedSession(stand, { name: 'api', agent: 'lead', ...saved })
+  closedSession(stand, { name: 'gone', account: 'claude-gone', ...saved })
+  closedSession(stand, { name: 'new' })
+  closedSession(stand, { name: 'open', pid: process.pid, ...saved })
+  const bus = new Bus(DataFolder.resolve(join(home, 'bus')))
+  bus.recordLimit('api', 'private limit text')
+  bus.close()
+  const db = new DatabaseSync(join(home, 'bus', 'bus.db'))
+  db.exec("UPDATE sessions SET used_at = 0 WHERE name = 'new'")
+  db.close()
+
+  const { status, stdout, stderr } = cli('peers', '--json')
+  assert.equal(status, 0, stderr)
+  const closed = { status: 'offline', account: 'claude', cwd: project, agent: null, pid: null }
+  const idle = { used_at: 1, limited: false, resumable: false }
+  assert.deepEqual(JSON.parse(stdout.replace(/"used_at":\d+/g, '"used_at":1')), [
+    { name: 'api', ...closed, ...idle, agent: 'lead', limited: true, resumable: true },
+    { name: 'gone', ...closed, ...idle, account: 'claude-gone' },
+    { name: 'new', ...closed, ...idle, used_at: null },
+    { name: 'open', ...closed, ...idle, status: 'online', pid: process.pid },
+  ])
+
+  writeFileSync(join(home, 'bus', 'config.json'), '{')
+  const unread = cli('peers', '--json')
+  assert.equal(unread.status, 0, unread.stderr)
+  assert.equal(unread.stdout.match(/"resumable":null/g)?.length, 4)
+  assert.match(unread.stderr, /mthop: the accounts could not be read.*config\.json is not valid/)
+  assert.doesNotMatch(unread.stderr, /\n\s+at /)
+})
+
+test('peers --json does not offer to reopen what resume cannot start', (t) => {
+  const stand = machine(t, '')
+  const { cli, env, home } = stand
+  const saved = { account: 'claude-work', conversation: 'abc' }
+  closedSession(stand, { name: 'api', ...saved })
+  const resumable = () => {
+    const { status, stdout, stderr } = cli('peers', '--json')
+    assert.equal(status, 0, stderr)
+    return stdout.match(/"resumable":\w+/g)
+  }
+
+  // Windows has no modes, and root enters any folder.
+  if (process.platform !== 'win32' && process.getuid?.() !== 0) {
+    const locked = join(home, 'locked')
+    mkdirSync(locked, { mode: 0o000 })
+    closedSession(stand, { name: 'locked', ...saved, cwd: locked })
+    try {
+      assert.deepEqual(resumable(), ['"resumable":true', '"resumable":false'])
+    } finally {
+      chmodSync(locked, 0o700)
+    }
+  }
+
+  env['PATH'] = join(home, 'bin')
+  for (const file of ['claude', 'claude.exe']) rmSync(join(home, 'bin', file), { force: true })
+  assert.equal(resumable()?.includes('"resumable":true'), false)
+})
+
+test('resume --session takes a name, and never what looks like an option', posix, (t) => {
+  const stand = machine(t, REPORT)
+  const { cli } = stand
+  closedSession(stand, { name: 'api', conversation: 'abc' })
+  for (const args of [['--session=--dangerous'], ['--session', '--dangerous']]) {
+    const refused = cli('resume', ...args)
+    assert.equal(refused.status, 1)
+    assert.match(refused.stderr, /^mthop: .*(Invalid session name|--session)/)
+    assert.equal(refused.stdout, '')
+  }
+  const resumed = cli('resume', '--session', 'api', 'web')
+  assert.equal(resumed.status, 7, resumed.stderr)
+  assert.match(resumed.stdout, /"--resume","abc".*"--","web"\]/)
+
+  const literal = cli('resume', '--session=api', '--prompt=--dangerous')
+  assert.equal(literal.status, 7, literal.stderr)
+  assert.match(literal.stdout, /"--","--dangerous"\]/)
+  assert.doesNotMatch(literal.stdout, /dangerously/)
+  const both = cli('resume', '--session=api', '--prompt=text', 'web')
+  assert.equal(both.status, 1)
+  assert.match(both.stderr, /not both/)
+  assert.equal(both.stdout, '')
+})
+
 test('a move from agy needs a terminal, and says what to type in one', (t) => {
   const stand = machine(t, '')
   const { cli } = stand
