@@ -8,7 +8,8 @@ import { Bus, MAX_MESSAGES_PER_MINUTE, MAX_PENDING, MAX_PER_DELIVERY } from '../
 import { render } from '../src/prompts.ts'
 import { identifyAgy } from '../src/terminal.ts'
 import { oneLine, visible, shellWord } from '../src/text.ts'
-import { busWithTwoSessions, session, temporaryDirectory } from './helpers.ts'
+import { DataFolder } from '../src/private.ts'
+import { assertPrivate, busWithTwoSessions, session, temporaryDirectory } from './helpers.ts'
 
 test('refuses senders that are not on the bus, including its own name', (t) => {
   const bus = busWithTwoSessions(t)
@@ -77,7 +78,7 @@ test('refuses a conversation id that the tool could take for an option', (t) => 
 
 test('does not take a pid from before a restart for a running session', (t) => {
   const directory = temporaryDirectory(t)
-  const bus = new Bus(directory)
+  const bus = new Bus(DataFolder.resolve(directory))
   t.after(() => {
     bus.close()
   })
@@ -93,19 +94,21 @@ test('does not take a pid from before a restart for a running session', (t) => {
 test('keeps its files private and leaves the directories of others alone', (t) => {
   const root = temporaryDirectory(t)
   const own = join(root, 'own')
-  const bus = new Bus(own)
+  const bus = new Bus(DataFolder.resolve(own))
   t.after(() => {
     bus.close()
   })
   bus.register(session({ name: 'a' }))
-  for (const file of ['bus.db', 'bus.db-wal', 'bus.db-shm']) {
-    assert.equal(statSync(join(own, file)).mode & 0o777, 0o600, file)
+  // Windows has no modes: private.test.ts covers where its data folder may be.
+  const files = process.platform === 'win32' ? [] : ['bus.db', 'bus.db-wal', 'bus.db-shm']
+  for (const file of files) {
+    assertPrivate(join(own, file))
   }
   const other = join(root, 'other')
   mkdirSync(other)
   const mode = statSync(other).mode
   writeFileSync(join(other, 'work.txt'), '')
-  assert.throws(() => new Bus(other), /belongs to something else/)
+  assert.throws(() => new Bus(DataFolder.resolve(other)), /belongs to something else/)
   assert.equal(statSync(other).mode, mode)
 })
 

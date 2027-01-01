@@ -1,7 +1,9 @@
 import { chmodSync, closeSync, existsSync, mkdirSync, openSync, readdirSync } from 'node:fs'
 import { join } from 'node:path'
 import { DatabaseSync, type SQLOutputValue } from 'node:sqlite'
+import { isConfigDraft } from './config.ts'
 import { UserError } from './errors.ts'
+import type { DataFolder } from './private.ts'
 import { isAlive, restartedSince } from './process.ts'
 import { oneLine, visible } from './text.ts'
 
@@ -208,17 +210,22 @@ function useWriteAheadLog(db: DatabaseSync): void {
 /** The shared mailbox: one SQLite file that every session on the machine opens directly. */
 export class Bus {
   readonly #db: DatabaseSync
+  /** Where the bus is, for what else is kept beside it. */
+  readonly folder: DataFolder
 
-  constructor(directory: string) {
-    const file = join(directory, 'bus.db')
+  constructor(dataFolder: DataFolder) {
+    this.folder = dataFolder
+    const folder = dataFolder.path
+    const file = join(folder, 'bus.db')
     // List first, then look for our files: another process may be creating the bus right now, and
     // whatever it had written by the time of the listing came after the file looked for.
-    const inUse = existsSync(directory) && readdirSync(directory).length > 0
-    if (inUse && !existsSync(file) && !existsSync(join(directory, 'config.json'))) {
-      throw new UserError(`${oneLine(directory)} belongs to something else. Change MTHOP_HOME.`)
+    // A config draft is ours too: another first run may not have renamed it yet.
+    const inUse = existsSync(folder) && !readdirSync(folder).every(isConfigDraft)
+    if (inUse && !existsSync(file) && !existsSync(join(folder, 'config.json'))) {
+      throw new UserError(`${oneLine(folder)} belongs to something else. Change MTHOP_HOME.`)
     }
-    mkdirSync(directory, { recursive: true, mode: 0o700 })
-    chmodSync(directory, 0o700)
+    mkdirSync(folder, { recursive: true, mode: 0o700 })
+    chmodSync(folder, 0o700)
     // SQLite gives its side files the mode of the main one.
     closeSync(openSync(file, 'a', 0o600))
     chmodSync(file, 0o600)

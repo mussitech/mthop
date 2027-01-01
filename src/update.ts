@@ -99,6 +99,14 @@ export function installVersion(version: string): Promise<number> {
   if (!isValidVersion(version)) {
     return Promise.reject(new UserError(`Invalid version "${oneLine(version)}".`))
   }
+  if (process.platform === 'win32') {
+    // npm is a script there, and a bare name is looked for in the current folder first.
+    return Promise.reject(
+      new UserError(
+        `mthop does not run npm on Windows. Update with: npm install -g mthop@${version}`,
+      ),
+    )
+  }
   return new Promise((resolve, reject) => {
     const child = spawn('npm', ['install', '-g', `mthop@${version}`], { stdio: 'inherit' })
     child.on('error', (error) => {
@@ -141,7 +149,9 @@ export async function runUpdate(options: RunUpdateOptions): Promise<number> {
     return 0
   }
   if (options.checkOnly) {
-    out(`Update available: ${options.currentVersion} -> ${latest}. Run "mthop update" to install.`)
+    // On Windows "mthop update" refuses to run npm, so the command to type is npm's.
+    const command = process.platform === 'win32' ? `npm install -g mthop@${latest}` : 'mthop update'
+    out(`Update available: ${options.currentVersion} -> ${latest}. Run "${command}" to install.`)
     return 0
   }
   if (isLocalCheckout(options.packageRoot)) {

@@ -16,7 +16,15 @@ import { Bus } from '../src/bus.ts'
 import { resumeFromBrief } from '../src/run.ts'
 import { introduction } from '../src/prompts.ts'
 import { agyArgs } from '../src/tools/agy.ts'
+import { DataFolder } from '../src/private.ts'
 import { agyConversation, asked, madeAt, session, step, temporaryDirectory } from './helpers.ts'
+
+/** For tests with stand-in tools, which only POSIX systems can run. */
+const posix = {
+  skip:
+    process.platform === 'win32' &&
+    'the stand-ins for the tools are shebang scripts, which Windows cannot execute',
+}
 
 function said(type: 'user' | 'assistant', content: unknown, more: object = {}): object {
   return { type, message: { content }, ...more }
@@ -146,7 +154,7 @@ function reportOf(json: string) {
   return { args: parsed.args.map(String), file, home, brief }
 }
 
-test('a move from agy starts Claude only on yes, and says how to go back', async (t) => {
+test('a move from agy starts Claude only on yes, and says how to go back', posix, async (t) => {
   const home = temporaryDirectory(t)
   const brain = join(home, 'brain')
   const saved = agyConversation(brain, 'old-id', [asked(0, 'the request')])
@@ -165,7 +173,7 @@ test('a move from agy starts Claude only on yes, and says how to go back', async
   chmodSync(join(home, 'claude'), 0o755)
   process.env['PATH'] = [home, process.env['PATH']].join(delimiter)
   process.env['MTHOP_AGY_BRAIN'] = brain
-  const bus = new Bus(join(home, 'bus'))
+  const bus = new Bus(DataFolder.resolve(join(home, 'bus')))
   t.after(() => {
     bus.close()
   })
@@ -178,7 +186,7 @@ test('a move from agy starts Claude only on yes, and says how to go back', async
   const options = { dangerous: false, prompt: 'go on', extraArgs: ['--model', 'x'] }
   const questions: string[] = []
   const move = (yes: boolean) =>
-    resumeFromBrief(bus, 'api', accounts, 'claude-a', options, join(home, 'bus'), (title) => {
+    resumeFromBrief(bus, 'api', accounts, 'claude-a', options, (title) => {
       questions.push(title.join('\n'))
       return Promise.resolve(yes)
     })
@@ -212,7 +220,7 @@ test('a move from agy starts Claude only on yes, and says how to go back', async
   assert.equal(readFileSync(saved, 'utf8'), before)
 })
 
-test('a move to agy changes nothing on no, and on yes says how to go back', async (t) => {
+test('a move to agy changes nothing on no, and on yes says how to go back', posix, async (t) => {
   const home = temporaryDirectory(t)
   const claude = join(home, '.claude-a')
   const saved = join(claude, 'projects', 'slug', 'old-id.jsonl')
@@ -233,7 +241,7 @@ test('a move to agy changes nothing on no, and on yes says how to go back', asyn
   // Each test file runs in its own process, so these need no restoring.
   process.env['PATH'] = [home, process.env['PATH']].join(delimiter)
   process.env['MTHOP_AGY_BIN'] = join(home, 'none')
-  const bus = new Bus(join(home, 'bus'))
+  const bus = new Bus(DataFolder.resolve(join(home, 'bus')))
   t.after(() => {
     bus.close()
   })
@@ -245,9 +253,7 @@ test('a move to agy changes nothing on no, and on yes says how to go back', asyn
   ]
   const options = { dangerous: false, prompt: undefined, extraArgs: [] }
   const move = (yes: boolean) =>
-    resumeFromBrief(bus, 'api', accounts, 'agy', options, join(home, 'bus'), () =>
-      Promise.resolve(yes),
-    )
+    resumeFromBrief(bus, 'api', accounts, 'agy', options, () => Promise.resolve(yes))
   const stderr = t.mock.method(process.stderr, 'write', () => true)
 
   const unchanged = bus.session('api')
@@ -274,3 +280,47 @@ test('a move to agy changes nothing on no, and on yes says how to go back', asyn
   assert.equal(readFileSync(saved, 'utf8'), JSON.stringify(said('user', 'the request')))
   assert.equal(statSync(join(home, 'bus', 'briefs')).mode & 0o777, 0o700)
 })
+
+test(
+  'a log that fails after the tool closed keeps its exit code and says the way back',
+  posix,
+  async (t) => {
+    const home = temporaryDirectory(t)
+    const brain = join(home, 'brain')
+    agyConversation(brain, 'old-id', [asked(0, 'the request')])
+    const log = join(home, 'bus', 'moved.log')
+    // Stands in for Claude Code: puts a folder where the log was, which no one can append to.
+    writeFileSync(
+      join(home, 'claude'),
+      `#!${process.execPath}
+    const fs = require('node:fs'), log = ${JSON.stringify(log)}
+    fs.rmSync(log)
+    fs.mkdirSync(log)
+    process.exitCode = 3`,
+    )
+    chmodSync(join(home, 'claude'), 0o755)
+    // Each test file runs in its own process, so these need no restoring.
+    process.env['PATH'] = [home, process.env['PATH']].join(delimiter)
+    process.env['MTHOP_AGY_BRAIN'] = brain
+    const bus = new Bus(DataFolder.resolve(join(home, 'bus')))
+    t.after(() => {
+      bus.close()
+    })
+    bus.register(
+      session({ name: 'api', account: 'agy', cwd: home, pid: 0, conversation: 'old-id' }),
+    )
+    const accounts: Account[] = [
+      { name: 'claude-a', tool: 'claude', home: join(home, '.claude-a') },
+      { name: 'agy', tool: 'agy', home: undefined },
+    ]
+    const options = { dangerous: false, prompt: undefined, extraArgs: [] }
+    const stderr = t.mock.method(process.stderr, 'write', () => true)
+
+    const ended = await resumeFromBrief(bus, 'api', accounts, 'claude-a', options, () =>
+      Promise.resolve(true),
+    )
+    assert.equal(ended?.exitCode, 3)
+    const told = String(stderr.mock.calls.at(-1)?.arguments[0])
+    assert.match(told, /--conversation old-id\n.*could not be logged/)
+  },
+)

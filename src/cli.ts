@@ -5,7 +5,14 @@ import { basename, join } from 'node:path'
 import { text as readAll } from 'node:stream/consumers'
 import { fileURLToPath } from 'node:url'
 import { parseArgs } from 'node:util'
-import { type Account, findAccounts, isClaudeHome, pickAccount, requireTool } from './accounts.ts'
+import {
+  type Account,
+  findAccounts,
+  isClaudeHome,
+  isScriptOnly,
+  pickAccount,
+  requireTool,
+} from './accounts.ts'
 import { Bus, EVERYONE, type Message, TERMINAL, toName } from './bus.ts'
 import { readConfig, writeConfig } from './config.ts'
 import { UserError } from './errors.ts'
@@ -17,6 +24,7 @@ import { renderOnce } from './monitor/render.ts'
 import { runMonitorTui } from './monitor/tui.ts'
 import type { FilterMode, SortKey, TimeWindow } from './monitor/types.ts'
 import { pick } from './picker.ts'
+import { DataFolder } from './private.ts'
 import { render } from './prompts.ts'
 import { type Ended, needsBrief, providerOf, resume, resumeFromBrief, run } from './run.ts'
 import type { LaunchOptions } from './tools/tool.ts'
@@ -120,12 +128,18 @@ function table(rows: string[][]): string {
     .join('\n')
 }
 
-function dataDirectory(): string {
-  return process.env['MTHOP_HOME'] ?? join(homedir(), '.mthop')
+let resolved: DataFolder | undefined
+
+/**
+ * Resolved once in each process. A session that is started gets the result as MTHOP_HOME, so that
+ * what runs in it reaches the same folder.
+ */
+function dataFolder(): DataFolder {
+  return (resolved ??= DataFolder.resolve(process.env['MTHOP_HOME'] ?? join(homedir(), '.mthop')))
 }
 
 function openBus(): Bus {
-  return new Bus(dataDirectory())
+  return new Bus(dataFolder())
 }
 
 function resolveCwd(): string {
@@ -178,7 +192,7 @@ function refuseInsideSession(command: string): void {
 }
 
 function accounts() {
-  return findAccounts(homedir(), process.env['PATH'] ?? '', readConfig(dataDirectory()).accounts)
+  return findAccounts(homedir(), process.env['PATH'] ?? '', readConfig(dataFolder()).accounts)
 }
 
 /** Splits off the arguments after `--`, which belong to the tool. */
@@ -292,7 +306,6 @@ async function resumeCommand(args: string[]): Promise<number> {
           accounts(),
           on,
           options,
-          dataDirectory(),
           briefQuestion(name, pickAccount(accounts(), on), options),
         )
       : await resume(bus, name, accounts(), on, options)
@@ -329,7 +342,7 @@ async function followHandoffs(bus: Bus, first: Ended): Promise<number> {
     const target = await offerHandoff(
       bus,
       ended.name,
-      readConfig(dataDirectory()).handoff,
+      readConfig(dataFolder()).handoff,
       openTerminal,
     )
     if (!target) break
@@ -351,7 +364,7 @@ function handoffCommand(args: string[]): void {
     options: { off: { type: 'boolean', default: false } },
   })
   const [from, ...targets] = positionals
-  const config = readConfig(dataDirectory())
+  const config = readConfig(dataFolder())
   if (!from) {
     const rows = Object.entries(config.handoff).map(([name, to]) => [name, to.join(', ')])
     if (rows.length > 0) print(table([['STOPPED ON', 'OFFERS'], ...rows]))
@@ -362,7 +375,7 @@ function handoffCommand(args: string[]): void {
     throw new UserError('Usage: mthop handoff <account> <other account>... | <account> --off')
   }
   const next = setHandoff(config, accounts(), from, targets)
-  writeConfig(dataDirectory(), next)
+  writeConfig(dataFolder(), next)
   const { name } = pickAccount(accounts(), from)
   const offered = next.handoff[name]?.join(', ')
   print(
@@ -415,13 +428,22 @@ async function accountsCommand(args: string[]): Promise<void> {
   if (found.length === 0) {
     throw new UserError('Neither claude nor agy is installed. Install one of them first.')
   }
-  const signedIn = await Promise.all(found.map(isSignedIn))
-  const rows = found.map(({ name, tool, home }, index) => [
-    name,
-    tool,
-    signedIn[index] ? 'yes' : `no: mthop login ${name}`,
-    home ? oneLine(home) : '(default)',
-  ])
+  // A tool that cannot be started is shown as such, and does not keep the others from the list.
+  const signedIn = await Promise.all(
+    found.map(async (account) =>
+      isScriptOnly(account.tool) ? undefined : await isSignedIn(account),
+    ),
+  )
+  const rows = found.map(({ name, tool, home }, index) => {
+    const answer = signedIn[index]
+    const state =
+      answer === undefined
+        ? `unknown: needs ${tool}.exe`
+        : answer
+          ? 'yes'
+          : `no: mthop login ${name}`
+    return [name, tool, state, home ? oneLine(home) : '(default)']
+  })
   print(table([['ACCOUNT', 'TOOL', 'SIGNED IN', 'DIRECTORY'], ...rows]))
   print('\nStart a session: mthop run <account>\nAdd an account:  mthop add <name>')
 }
@@ -430,7 +452,17 @@ async function usageCommand(args: string[]): Promise<void> {
   parseArgs({ args })
   const found = accounts()
   if (process.stderr.isTTY) process.stderr.write('Asking each tool, this takes a few seconds...\n')
-  const usage = await Promise.all(found.map((account) => readUsage(account)))
+  const scripts = new Set(found.map(({ tool }) => tool).filter(isScriptOnly))
+  for (const tool of scripts) {
+    process.stderr.write(
+      `mthop: ${tool} is only a script, which mthop does not run. Install ${tool}.exe to see its usage.\n`,
+    )
+  }
+  const usage = await Promise.all(
+    found.map(async (account) =>
+      scripts.has(account.tool) ? undefined : await readUsage(account),
+    ),
+  )
   const left = (limit: Limit | undefined) => (limit ? `${limit.percentLeft}%` : '-')
   const rows = found.flatMap(({ name }, index) =>
     (usage[index] ?? [{ name: 'unknown', limits: [] }]).map((group) => {
@@ -452,11 +484,11 @@ async function addCommand(args: string[]): Promise<number> {
   const [name, ...rest] = positionals
   if (!name || rest.length > 0) throw new UserError('Usage: mthop add <name> [--dir <path>]')
   requireTool('claude')
-  const config = readConfig(dataDirectory())
+  const config = readConfig(dataFolder())
   const account = prepareAccount(name, values.dir, homedir(), config.accounts)
   const isNew = !config.accounts[account.name] && !isClaudeHome(account.home)
   const added = { ...config.accounts, [account.name]: account.home }
-  writeConfig(dataDirectory(), { ...config, accounts: added })
+  writeConfig(dataFolder(), { ...config, accounts: added })
   print(`Added ${account.name} (${oneLine(account.home)}).`)
   if (isNew) {
     print('It starts empty: plugins, settings, agents and skills of other accounts are not copied.')

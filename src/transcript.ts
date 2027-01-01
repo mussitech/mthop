@@ -11,7 +11,7 @@ import {
   readFileSync,
   realpathSync,
 } from 'node:fs'
-import { basename, dirname, join, relative } from 'node:path'
+import { basename, dirname, isAbsolute, join, relative, sep } from 'node:path'
 import { UserError } from './errors.ts'
 import { agyBrainDir } from './tools/agy.ts'
 import { oneLine } from './text.ts'
@@ -51,7 +51,10 @@ export function isTranscriptOf(transcript: string, home: string): boolean {
   const projects = join(home, 'projects')
   if (!existsSync(projects) || !existsSync(transcript)) return false
   const place = relative(realpathSync(projects), realpathSync(transcript))
-  return /^(?!\.\.\/)[^/]+\/[^/]+\.jsonl$/.test(place)
+  // There is no relative way to another drive, so that path stays absolute.
+  if (isAbsolute(place)) return false
+  const [project = '', file = '', ...deeper] = place.split(sep)
+  return deeper.length === 0 && project !== '' && project !== '..' && /.\.jsonl$/.test(file)
 }
 
 /**

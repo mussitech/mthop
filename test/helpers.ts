@@ -1,17 +1,46 @@
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
-import { tmpdir } from 'node:os'
+import assert from 'node:assert/strict'
+import { mkdirSync, mkdtempSync, rmSync, statSync, writeFileSync } from 'node:fs'
+import { tmpdir, userInfo } from 'node:os'
 import { join } from 'node:path'
 import { spawnSync } from 'node:child_process'
 import type { PassThrough } from 'node:stream'
-import type { TestContext } from 'node:test'
+import { after, type TestContext } from 'node:test'
 import { Bus, type Session } from '../src/bus.ts'
+import { DataFolder } from '../src/private.ts'
+
+/** Windows does not delete open files, and a test closes its bus after its other cleanups. */
+const leftovers: string[] = []
+if (process.platform === 'win32') {
+  after(() => {
+    for (const directory of leftovers) remove(directory)
+  })
+}
+
+function remove(directory: string): void {
+  rmSync(directory, { recursive: true, force: true, maxRetries: 10 })
+}
 
 export function temporaryDirectory(t: TestContext): string {
-  const directory = mkdtempSync(join(tmpdir(), 'mthop-'))
-  t.after(() => {
-    rmSync(directory, { recursive: true, force: true })
-  })
+  // On Windows mthop keeps data only inside the profile, wherever TEMP points.
+  const root =
+    process.platform === 'win32' ? join(userInfo().homedir, 'AppData', 'Local', 'Temp') : tmpdir()
+  const directory = mkdtempSync(join(root, 'mthop-'))
+  if (process.platform === 'win32') leftovers.push(directory)
+  else {
+    t.after(() => {
+      remove(directory)
+    })
+  }
   return directory
+}
+
+/**
+ * Only the owner can get in, by its mode. Windows has no modes: there the place of the data folder
+ * does that, which private.test.ts proves, so call this on POSIX only.
+ */
+export function assertPrivate(path: string): void {
+  const stats = statSync(path)
+  assert.equal(stats.mode & 0o777, stats.isDirectory() ? 0o700 : 0o600, path)
 }
 
 let second = 0
@@ -55,7 +84,7 @@ export function session(fields: Partial<Session>): Session {
 
 /** A bus with sessions "a" and "b" online. */
 export function busWithTwoSessions(t: TestContext): Bus {
-  const bus = new Bus(temporaryDirectory(t))
+  const bus = new Bus(DataFolder.resolve(temporaryDirectory(t)))
   t.after(() => {
     bus.close()
   })

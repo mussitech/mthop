@@ -1,6 +1,5 @@
 import assert from 'node:assert/strict'
 import { spawn } from 'node:child_process'
-import { statSync } from 'node:fs'
 import { join } from 'node:path'
 import { DatabaseSync } from 'node:sqlite'
 import { text } from 'node:stream/consumers'
@@ -8,8 +7,15 @@ import { test } from 'node:test'
 import { fileURLToPath } from 'node:url'
 import { Bus, MAX_BODY_BYTES, MAX_MESSAGES_PER_MINUTE } from '../src/bus.ts'
 import { listen } from '../src/listen.ts'
+import { DataFolder } from '../src/private.ts'
 import { render } from '../src/prompts.ts'
-import { busWithTwoSessions, deadPid, session, temporaryDirectory } from './helpers.ts'
+import {
+  assertPrivate,
+  busWithTwoSessions,
+  deadPid,
+  session,
+  temporaryDirectory,
+} from './helpers.ts'
 
 test('delivers each message once, in order, only to its recipient', (t) => {
   const bus = busWithTwoSessions(t)
@@ -23,10 +29,14 @@ test('delivers each message once, in order, only to its recipient', (t) => {
   assert.deepEqual(bus.receive('b'), [])
 })
 
-test('keeps the bus private to its owner', (t) => {
+const modes = {
+  skip: process.platform === 'win32' && 'Windows has no modes; private.test.ts covers the folder',
+}
+
+test('keeps the bus private to its owner', modes, (t) => {
   const directory = join(temporaryDirectory(t), 'bus')
-  new Bus(directory).close()
-  assert.equal(statSync(directory).mode & 0o777, 0o700)
+  new Bus(DataFolder.resolve(directory)).close()
+  assertPrivate(directory)
 })
 
 test('several processes can open a brand-new bus at once', async (t) => {
@@ -139,7 +149,7 @@ test('upgrades a bus from the first schema and keeps its messages', (t) => {
     PRAGMA user_version = 1;`)
   old.close()
   for (let opened = 0; opened < 2; opened++) {
-    const bus = new Bus(directory)
+    const bus = new Bus(DataFolder.resolve(directory))
     assert.deepEqual(
       bus.history(5).map(({ body, needsReply, replyTo }) => [body, needsReply, replyTo]),
       [['old', false, null]],
@@ -237,7 +247,7 @@ test('forgetting is all or nothing, and a new session with the name inherits not
 
 test('closing a session records it as its last use', (t) => {
   const directory = temporaryDirectory(t)
-  const bus = new Bus(directory)
+  const bus = new Bus(DataFolder.resolve(directory))
   t.after(() => {
     bus.close()
   })

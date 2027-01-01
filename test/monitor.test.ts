@@ -27,6 +27,7 @@ import {
 } from '../src/monitor/render.ts'
 import { TranscriptCache } from '../src/monitor/telemetry.ts'
 import type { MonitorSnapshot } from '../src/monitor/types.ts'
+import { DataFolder } from '../src/private.ts'
 import { busWithTwoSessions, session, temporaryDirectory } from './helpers.ts'
 
 const GIB = 1024 ** 3
@@ -816,7 +817,7 @@ test('unmanaged sessions are listed apart from orphans and are not alerts', () =
 
 test('CLI monitor --json and --once succeed without exposing conversation body text', (t) => {
   const home = temporaryDirectory(t)
-  const bus = new Bus(home)
+  const bus = new Bus(DataFolder.resolve(home))
   bus.register(session({ name: 'secret-chat', account: 'claude', pid: process.pid }))
   bus.recordConversation('secret-chat', 'conv-123', null, 'TOP_SECRET_LAST_TEXT')
   bus.recordLimit('secret-chat', 'TOP_SECRET_LIMIT_TEXT')
