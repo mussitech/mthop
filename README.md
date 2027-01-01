@@ -87,6 +87,12 @@ conversation, with the name you gave it (`api`).
 | offer another account at a limit    | `mthop handoff work home`           |
 | check for or install an update      | `mthop update [--check]`            |
 
+For programs, `mthop usage --json` prints one entry per account, group and window, with
+`percent_left` and `resets_at` in epoch milliseconds (`null` when the tool did not say it
+unambiguously). An account that could not be read has one entry with an `error`. `mthop peers --json`
+also says each session's `agent`, `pid`, `used_at`, and whether it is `limited` or `resumable`.
+`mthop resume --session <name>` names the session in an option, so every other word is the prompt.
+
 `claude-work` can be written `work`. Anything after `--` goes to the tool:
 `mthop run claude -- --model opus`. `mthop --help` has every option.
 

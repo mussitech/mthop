@@ -135,6 +135,17 @@ export function closedSession(bus: Bus, name: string): Session & { conversation:
   return { ...session, conversation }
 }
 
+/** Whether `resume` finds such a session, on an account that still exists. */
+export function isResumable(bus: Bus, name: string, accounts: Account[]): boolean {
+  try {
+    pickAccount(accounts, closedSession(bus, name).account)
+    return true
+  } catch (error) {
+    if (error instanceof UserError) return false
+    throw error
+  }
+}
+
 /** Whether `--on` moves a conversation to another tool, which can only be told about it. */
 export function needsBrief(
   bus: Bus,
