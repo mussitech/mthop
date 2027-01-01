@@ -311,6 +311,34 @@ test('peers --json says what can be reopened, and nothing private', (t) => {
   assert.doesNotMatch(unread.stderr, /\n\s+at /)
 })
 
+test('peers --json does not offer to reopen what resume cannot start', (t) => {
+  const stand = machine(t, '')
+  const { cli, env, home } = stand
+  const saved = { account: 'claude-work', conversation: 'abc' }
+  closedSession(stand, { name: 'api', ...saved })
+  const resumable = () => {
+    const { status, stdout, stderr } = cli('peers', '--json')
+    assert.equal(status, 0, stderr)
+    return stdout.match(/"resumable":\w+/g)
+  }
+
+  // Windows has no modes, and root enters any folder.
+  if (process.platform !== 'win32' && process.getuid?.() !== 0) {
+    const locked = join(home, 'locked')
+    mkdirSync(locked, { mode: 0o000 })
+    closedSession(stand, { name: 'locked', ...saved, cwd: locked })
+    try {
+      assert.deepEqual(resumable(), ['"resumable":true', '"resumable":false'])
+    } finally {
+      chmodSync(locked, 0o700)
+    }
+  }
+
+  env['PATH'] = join(home, 'bin')
+  for (const file of ['claude', 'claude.exe']) rmSync(join(home, 'bin', file), { force: true })
+  assert.equal(resumable()?.includes('"resumable":true'), false)
+})
+
 test('resume --session takes a name, and never what looks like an option', posix, (t) => {
   const stand = machine(t, REPORT)
   const { cli } = stand

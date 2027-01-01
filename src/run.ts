@@ -1,7 +1,9 @@
 import { spawn } from 'node:child_process'
 import {
+  accessSync,
   appendFileSync,
   closeSync,
+  constants as fsConstants,
   lstatSync,
   mkdirSync,
   mkdtempSync,
@@ -67,10 +69,16 @@ export interface RunOptions extends SharedOptions {
 
 function resolveProject(project: string): string {
   const directory = resolve(project)
-  if (!statSync(directory, { throwIfNoEntry: false })?.isDirectory()) {
-    throw new UserError(`No such project directory: ${oneLine(directory)}`)
+  try {
+    if (statSync(directory, { throwIfNoEntry: false })?.isDirectory()) {
+      // The tool starts in it, which takes the right to enter it.
+      accessSync(directory, fsConstants.X_OK)
+      return realpathSync(directory)
+    }
+  } catch {
+    throw new UserError(`Cannot enter the project directory: ${oneLine(directory)}`)
   }
-  return realpathSync(directory)
+  throw new UserError(`No such project directory: ${oneLine(directory)}`)
 }
 
 /** `<project>-<account>`, with a number when that name is taken or takes part in a rename. */
@@ -140,16 +148,34 @@ export function closedSession(bus: Bus, name: string): Session & { conversation:
   return { ...session, conversation }
 }
 
-/** Whether `resume` finds such a session, its account and its project folder. */
-export function isResumable(bus: Bus, name: string, accounts: Account[]): boolean {
+/**
+ * Tells whether `resume` finds such a session, its account, its tool and its project folder.
+ * Each tool is looked up once, however many sessions are asked about.
+ */
+export function resumableCheck(bus: Bus, accounts: Account[]): (name: string) => boolean {
+  const startable = new Map<Account['tool'], boolean>()
+  return (name) => {
+    try {
+      const session = closedSession(bus, name)
+      const { tool } = pickAccount(accounts, session.account)
+      const starts = startable.get(tool) ?? canStart(tool)
+      startable.set(tool, starts)
+      if (!starts) return false
+      resolveProject(session.cwd)
+      return true
+    } catch (error) {
+      if (error instanceof UserError) return false
+      throw error
+    }
+  }
+}
+
+function canStart(tool: Account['tool']): boolean {
   try {
-    const session = closedSession(bus, name)
-    pickAccount(accounts, session.account)
-    resolveProject(session.cwd)
+    requireTool(tool)
     return true
   } catch (error) {
-    // A folder that cannot be looked at stops `resume` too.
-    if (error instanceof UserError || (error instanceof Error && 'syscall' in error)) return false
+    if (error instanceof UserError) return false
     throw error
   }
 }

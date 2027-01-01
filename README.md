@@ -99,8 +99,9 @@ before you send it a signal.
 
 To reopen a session from a program, give `--session=<name>` and `--prompt=<text>`, each as one
 argument. The text of `--prompt` is taken literally, even when it looks like an option, and it cannot
-be combined with a prompt in words. Without `--prompt`, the words that are not options are the prompt
-(after the session name, unless `--session` gave it).
+be combined with a prompt in words. The tool itself still interprets it: a leading `/` may be a
+command there. Without `--prompt`, the words that are not options are the prompt (after the session
+name, unless `--session` gave it).
 
 `claude-work` can be written `work`. Anything after `--` goes to the tool:
 `mthop run claude -- --model opus`. `mthop --help` has every option.

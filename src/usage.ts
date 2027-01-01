@@ -48,6 +48,8 @@ export function readUsage(
       env: accountEnvironment(account),
       cwd: homedir(),
       timeout: TIMEOUT_MS,
+      // A tool may ignore SIGTERM, and the limit has to hold.
+      killSignal: 'SIGKILL' as const,
       ...(signal ? { signal } : {}),
     }
     const child = execFile(
@@ -170,11 +172,14 @@ export function parseAgyUsage(output: string): UsageGroup[] {
       const words = string(member(bucket, 'reset_time'))
       const time = new Date(words)
       const known = !Number.isNaN(time.getTime())
+      // A day that the month does not have would roll over into the next one.
+      const day = words.slice(0, 10)
+      const exact = known && ZONED_TIME.test(words) && new Date(day).toISOString().startsWith(day)
       return {
         window: window === '5h' ? '5h' : 'week',
         percentLeft: Math.round(left * 100),
         resets: known ? formatTime(time) : '',
-        resetsAt: known && ZONED_TIME.test(words) ? time.getTime() : null,
+        resetsAt: exact ? time.getTime() : null,
       }
     }),
   }))

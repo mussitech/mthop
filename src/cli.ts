@@ -31,9 +31,9 @@ import { render } from './prompts.ts'
 import {
   closedSession,
   type Ended,
-  isResumable,
   needsBrief,
   providerOf,
+  resumableCheck,
   resume,
   resumeFromBrief,
   run,
@@ -64,7 +64,7 @@ Sessions:
   mthop run <account> [options] [prompt] [-- <tool arguments>]
   mthop resume                   Choose a session of this folder and reopen it
   mthop resume <session> [options] [prompt] [-- <tool arguments>]
-  mthop resume --session <session> [options] [prompt] [-- <tool arguments>]
+  mthop resume --session <session> [options] [prompt] [--prompt=<text>] [-- <tool arguments>]
   mthop rename <session> <name>  Rename a session (in an open Claude Code one: /rename)
   mthop peers [--json]           List them, open or closed
   mthop monitor [--once] [--json] [-w 15m|1h|today|session] [-s burn|context|idle|ram|name] [-f all|active|alerts] [--interval <sec>] [--no-quota]
@@ -700,6 +700,7 @@ function peersCommand(args: string[]): void {
     // Agents read this, so it leaves out what other sessions said and where that is saved, what the
     // tool said at a limit, and the ids of conversations.
     const found = readableAccounts('"resumable" is null')
+    const resumable = found && resumableCheck(bus, found)
     const list = peers.map(({ name, status, account, cwd, agent, pid, usedAt, limit }) => ({
       name,
       status,
@@ -709,7 +710,7 @@ function peersCommand(args: string[]): void {
       pid: status === 'offline' ? null : pid,
       used_at: usedAt > 0 ? usedAt : null,
       limited: limit !== null,
-      resumable: found ? isResumable(bus, name, found) : null,
+      resumable: resumable ? resumable(name) : null,
     }))
     print(safeJson(list))
     return
