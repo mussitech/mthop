@@ -52,6 +52,9 @@ import { oneLine, plainWord, safeJson, visible } from './text.ts'
 import { runUpdate } from './update.ts'
 import { type Limit, readUsage, type UsageGroup } from './usage.ts'
 
+// On Windows a text passed as an argument could run as a command, so only stdin is shown.
+const TEXT = process.platform === 'win32' ? '-' : '<text>'
+
 const HELP = `mthop - let the coding agents on this machine message each other
 
 Start here:
@@ -82,9 +85,9 @@ Sessions:
   mthop forget --older <days> [--yes]  Remove those not used for that long
 
 Messages:
-  mthop send <session> <text>    Send a message
-  mthop ask <session> <text>     Send a message that needs a reply (for agents)
-  mthop reply <id> <text>        Answer a message (for agents)
+  mthop send <session> ${TEXT.padEnd(6)}    Send a message
+  mthop ask <session> ${TEXT.padEnd(6)}     Send a message that needs a reply (for agents)
+  mthop reply <id> ${TEXT.padEnd(6)}        Answer a message (for agents)
   mthop listen                   Wait for messages (for agents)
   mthop log [-l <count>] [--json]  Show recent messages (default: 20)
 
@@ -96,7 +99,7 @@ Your mailbox, ${USER} (these are refused inside a session):
   mthop user inbox --unanswered [--json]     Show questions you have not answered, read or not
   mthop user inbox --read <ids> [--json]     Mark these as read, such as 3,4, and show no message
 
-A <session> of "all" is every other open session. A <text> of "-" is read from stdin.
+A <session> of "all" is every other open session. A ${TEXT === '-' ? 'text' : TEXT} of "-" is read from stdin.
 
 Options for run:
   -a, --agent <name>     Agent to start with, from your project or your tool's settings
@@ -882,7 +885,7 @@ async function deliver(
 
 async function sendCommand(args: string[]): Promise<number> {
   const { positionals } = parseArgs({ args, allowPositionals: true })
-  const [recipient, body] = await addressAndText(positionals, 'mthop send <name> <text>')
+  const [recipient, body] = await addressAndText(positionals, `mthop send <name> ${TEXT}`)
   const bus = openBus()
   const sender = currentSession(bus) ?? TERMINAL
   return await deliver(bus, sender, recipient, (name) => bus.send(sender, name, body))
@@ -895,7 +898,7 @@ async function askCommand(args: string[]): Promise<number> {
     options: { within: { type: 'string', default: '15' } },
   })
   const within = withinMs(values.within)
-  const [recipient, body] = await addressAndText(positionals, 'mthop ask <name> <text>')
+  const [recipient, body] = await addressAndText(positionals, `mthop ask <name> ${TEXT}`)
   const bus = openBus()
   const sender = ownSession(bus)
   return await deliver(bus, sender, recipient, (name) => bus.ask(sender, name, body, within))
@@ -918,7 +921,7 @@ function messageId(reference: string): number {
 
 async function replyCommand(args: string[]): Promise<void> {
   const { positionals } = parseArgs({ args, allowPositionals: true })
-  const [reference, body] = await addressAndText(positionals, 'mthop reply <id> <text>')
+  const [reference, body] = await addressAndText(positionals, `mthop reply <id> ${TEXT}`)
   const id = messageId(reference)
   const bus = openBus()
   const sender = ownSession(bus)

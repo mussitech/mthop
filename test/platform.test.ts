@@ -1,7 +1,9 @@
 import assert from 'node:assert/strict'
 import { subscribe, unsubscribe } from 'node:diagnostics_channel'
 import { test } from 'node:test'
+import type { Message } from '../src/bus.ts'
 import { readProcessList } from '../src/monitor/processes.ts'
+import { introduction, render } from '../src/prompts.ts'
 import { installVersion } from '../src/update.ts'
 import { temporaryDirectory } from './helpers.ts'
 
@@ -19,4 +21,23 @@ test('on Windows, starts neither ps nor npm, which the current folder could supp
   assert.deepEqual(await readProcessList(), [])
   await assert.rejects(installVersion('0.0.1'), /does not run npm on Windows/)
   assert.equal(started, 0)
+})
+
+test('on Windows, never tells an agent to pass a text as an argument', (t) => {
+  t.mock.property(process, 'platform', 'win32')
+  const question: Message = {
+    id: 5,
+    sender: 'a',
+    recipient: 'b',
+    body: 'ready?',
+    sentAt: 0,
+    deliveredAt: null,
+    needsReply: true,
+    replyTo: null,
+  }
+  for (const said of [introduction('b'), render([question])]) {
+    assert.doesNotMatch(said, /mthop (ask|send|reply) \S+ (?!-)/)
+    assert.match(said, /mthop reply \S+ -/)
+  }
+  assert.match(introduction('b'), /straight or curly \([^)]*\u2019/)
 })
