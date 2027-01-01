@@ -14,11 +14,23 @@ export function temporaryDirectory(t: TestContext): string {
   return directory
 }
 
-/** One entry of the file agy saves a conversation in. */
+let second = 0
+
+/** When agy made an entry. */
+export function madeAt(at: number): { created_at: string } {
+  return { created_at: new Date(at * 1000).toISOString() }
+}
+
+/** One entry of the file agy saves a conversation in, by default newer than the one before. */
 export function step(index: number, type: string, content?: string, more: object = {}): object {
   const source =
-    type === 'USER_INPUT' ? 'USER_EXPLICIT' : type === 'PLANNER_RESPONSE' ? 'MODEL' : 'SYSTEM'
-  return { step_index: index, source, type, status: 'DONE', content, ...more }
+    type === 'USER_INPUT'
+      ? 'USER_EXPLICIT'
+      : type === 'PLANNER_RESPONSE' || type === 'GENERIC'
+        ? 'MODEL'
+        : 'SYSTEM'
+  const made = madeAt(++second)
+  return { step_index: index, source, type, status: 'DONE', ...made, content, ...more }
 }
 
 export function asked(index: number, text: string): object {

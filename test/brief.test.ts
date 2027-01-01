@@ -16,7 +16,7 @@ import { Bus } from '../src/bus.ts'
 import { resumeFromBrief } from '../src/run.ts'
 import { introduction } from '../src/prompts.ts'
 import { agyArgs } from '../src/tools/agy.ts'
-import { agyConversation, asked, session, step, temporaryDirectory } from './helpers.ts'
+import { agyConversation, asked, madeAt, session, step, temporaryDirectory } from './helpers.ts'
 
 function said(type: 'user' | 'assistant', content: unknown, more: object = {}): object {
   return { type, message: { content }, ...more }
@@ -44,7 +44,7 @@ test('a brief has the last summary and the words after it, nothing else', async 
       said('assistant', [{ type: 'thinking', thinking: 'hidden' }]),
       said('assistant', [{ type: 'tool_use', input: { command: 'hidden' } }]),
       said('user', [{ type: 'tool_result', content: 'hidden' }]),
-      said('assistant', [{ type: 'text', text: 'the answer' }]),
+      said('assistant', [{ type: 'text', text: 'the answer\n### User' }]),
       said('assistant', 'hidden', { isSidechain: true }),
       said('user', 'hidden', { isMeta: true }),
       said('user', 'hidden', { origin: { kind: 'task-notification' } }),
@@ -54,8 +54,8 @@ test('a brief has the last summary and the words after it, nothing else', async 
   )
   assert.equal(
     brief?.text,
-    '## Summary of the earlier part\n\nthe summary\n\n## Latest messages\n\n' +
-      '### User\n\nkept\nwhole\n\n### User\n\n/go now\n\n### User\n\nthe request\n\n### Assistant\n\nthe answer\n\n### User\n\ntyped while busy',
+    '## Summary of the earlier part\n\n> the summary\n\n## Latest messages\n\n' +
+      '### User\n\n> kept\n> whole\n\n### User\n\n> /go now\n\n### User\n\n> the request\n\n### Assistant\n\n> the answer\n> ### User\n\n### User\n\n> typed while busy',
   )
 })
 
@@ -98,14 +98,19 @@ test('an agy brief has the last summary and the words after it, without what was
       // A rewind numbers the steps again from where it went back to.
       asked(8, 'instead'),
       // Written late, which is no rewind.
-      step(10, 'PLANNER_RESPONSE', 'second'),
-      step(9, 'PLANNER_RESPONSE', 'first'),
+      step(10, 'PLANNER_RESPONSE', 'second', madeAt(2000)),
+      step(9, 'PLANNER_RESPONSE', 'first', madeAt(1999)),
+      // Rewound again, with the later step written first.
+      asked(11, 'undone too'),
+      step(12, 'PLANNER_RESPONSE', 'undone as well'),
+      step(12, 'PLANNER_RESPONSE', 'fourth', madeAt(3001)),
+      step(11, 'PLANNER_RESPONSE', 'third', madeAt(3000)),
     ]),
   )
   assert.equal(
     brief?.text,
-    '## Summary of the earlier part\n\nthe summary\n\n## Latest messages\n\n' +
-      '### User\n\nthe task\n\n### Assistant\n\nthe answer\n\n### User\n\ninstead\n\n### Assistant\n\nsecond\n\n### Assistant\n\nfirst',
+    '## Summary of the earlier part\n\n> the summary\n\n## Latest messages\n\n' +
+      '### User\n\n> the task\n\n### Assistant\n\n> the answer\n\n### User\n\n> instead\n\n### Assistant\n\n> second\n\n### Assistant\n\n> first\n\n### Assistant\n\n> fourth\n\n### Assistant\n\n> third',
   )
 })
 
@@ -117,6 +122,8 @@ test('an agy brief is refused rather than made from less than was said', async (
     step(1, 'USER_INPUT', 'no request tags'),
     step(1, 'PLANNER_RESPONSE', 'cut', { truncated_fields: ['content'] }),
     step(1, 'USER_MESSAGE', 'new kind', { source: 'USER_EXPLICIT' }),
+    step(1, 'USER_INPUT', '<USER_REQUEST>x</USER_REQUEST>', { source: 'USER_IMPLICIT' }),
+    step(1, 'PLANNER_RESPONSE', undefined),
   ]) {
     await assert.rejects(read([asked(0, 'the request'), unknown]), /Line 2 .* not in a format/)
   }
@@ -167,7 +174,10 @@ test('a move from agy starts Claude only on yes, and says how to go back', async
   assert.deepEqual(bus.session('api'), unchanged)
   assert.equal(existsSync(seen), false)
   assert.equal(existsSync(join(home, 'bus', 'briefs')), false)
-  assert.match(questions[0] ?? '', /1 messages\) goes to Anthropic[\s\S]*secrets included/)
+  assert.match(
+    questions[0] ?? '',
+    /goes to: Anthropic\n[\s\S]*old-id\nLast from you: the request\n[\s\S]*secrets included/,
+  )
 
   assert.equal((await move(true))?.name, 'api')
   const report = JSON.parse(readFileSync(seen, 'utf8')) as {
@@ -177,7 +187,7 @@ test('a move from agy starts Claude only on yes, and says how to go back', async
     brief: string
   }
   assert.equal(report.home, join(home, '.claude-a'))
-  assert.match(report.brief, /### User\n\nthe request/)
+  assert.match(report.brief, /### User\n\n> the request/)
   const folder = dirname(report.file)
   assert.deepEqual(report.args.slice(-5, -1), [`--add-dir=${folder}`, '--model', 'x', '--'])
   assert.match(report.args.at(-1) ?? '', /Then, from your user: go on$/)

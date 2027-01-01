@@ -19,7 +19,8 @@ import type { FilterMode, SortKey, TimeWindow } from './monitor/types.ts'
 import { pick } from './picker.ts'
 import { render } from './prompts.ts'
 import { type Ended, needsBrief, providerOf, resume, resumeFromBrief, run } from './run.ts'
-import { oneLine } from './text.ts'
+import type { LaunchOptions } from './tools/tool.ts'
+import { oneLine, plainWord, shellWord } from './text.ts'
 import { runUpdate } from './update.ts'
 import { type Limit, readUsage } from './usage.ts'
 
@@ -292,22 +293,36 @@ async function resumeCommand(args: string[]): Promise<number> {
           on,
           options,
           dataDirectory(),
-          briefQuestion(name, pickAccount(accounts(), on)),
+          briefQuestion(name, pickAccount(accounts(), on), options),
         )
       : await resume(bus, name, accounts(), on, options)
   return ended ? await followHandoffs(bus, ended) : CANCELLED_EXIT_CODE
 }
 
 /** Asks before a brief of a conversation leaves for another tool. Needs a terminal to ask in. */
-function briefQuestion(name: string, account: Account): (title: string[]) => Promise<boolean> {
+function briefQuestion(
+  name: string,
+  account: Account,
+  { dangerous, prompt, extraArgs }: Pick<LaunchOptions, 'dangerous' | 'prompt' | 'extraArgs'>,
+): (title: string[]) => Promise<boolean> {
   const terminal = openTerminal()
   if (!terminal) {
+    const command = [
+      'mthop resume',
+      plainWord(name),
+      ...(prompt ? [shellWord(prompt)] : []),
+      '--on',
+      plainWord(account.name),
+      ...(dangerous ? ['--dangerous'] : []),
+      ...(extraArgs.length > 0 ? ['--', ...extraArgs.map(plainWord)] : []),
+    ].join(' ')
     throw new UserError(
-      `A brief of "${name}" would go to ${providerOf(account)}, so it needs your yes. Run this in a terminal: mthop resume ${name} --on ${account.name}`,
+      `A brief of "${name}" would go to ${providerOf(account)}, so it needs your yes. Run this in a terminal: ${command}`,
     )
   }
-  const rows = [`Start ${account.name} with the brief`, 'Cancel']
-  return async (title) => (await pick(terminal.input, terminal.output, title, rows)) === 0
+  // Cancel comes first, so that a reflexive Enter sends nothing.
+  const rows = ['Cancel', `Start ${account.name} with the brief`]
+  return async (title) => (await pick(terminal.input, terminal.output, title, rows)) === 1
 }
 
 /**

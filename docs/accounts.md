@@ -85,19 +85,23 @@ mthop resume api --on work      # an agy session, in Claude Code
 Neither tool can open the other's conversation, so mthop starts a **new** one under the same name,
 with the same project and pending messages, and tells it to read a brief of the old one. mthop asks
 first, in a terminal, because the brief goes to the provider of the chosen account: Anthropic for a
-Claude account.
+Claude account, or a custom endpoint when `ANTHROPIC_BASE_URL`, `CLAUDE_CODE_USE_BEDROCK` or
+`CLAUDE_CODE_USE_VERTEX` is set. The question shows the conversation and the start of your last
+message, and starts on "Cancel".
 
 - The brief is made on your machine, with no model call, so it works when the account is at its limit:
   the last compaction summary, if any, and what you and the agent wrote after it. Over about 60,000
-  characters, the oldest go first. Tool calls, tool output, thinking and system messages are left out.
-  Nothing filters what was said, so a secret typed in the chat is in it.
+  characters, the oldest go first. Each line of what was said is quoted with `> `. Tool calls, tool
+  output, thinking and system messages are left out. Nothing filters what was said, so a secret typed
+  in the chat is in it.
 - From Claude Code, the brief also has the messages that compaction kept and your slash commands, and
   leaves out system reminders and subagents. Text that you took back with a rewind can still be in it:
   mthop reads the saved file in order and does not follow its branches.
 - From agy, mthop reads `transcript_full.jsonl` in agy's `brain` folder, and changes nothing there.
   What mthop itself told agy is left out. A rewind is recognised when agy numbers the new steps again,
-  and what it undid is left out. If the file is missing, has nothing said, or has a line in a form
-  that mthop does not know, nothing is started.
+  and what it undid is left out. A rewind with nothing typed after it, and rare leftovers of an
+  undone run, can stay in the brief. If the file is missing, has nothing said, or has a line in a form
+  that mthop does not know, such as a recording in your message, nothing is started.
 - A conversation that itself started from a brief carries only what was said in it, not the brief.
 - The brief is in a folder of its own under `~/.mthop/briefs`, readable only by you, while the new
   session is open. The tool is started with `--add-dir` for that folder alone, so that it may read it.

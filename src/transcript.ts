@@ -1,11 +1,15 @@
 import {
+  closeSync,
+  constants,
   copyFileSync,
   cpSync,
   existsSync,
+  fstatSync,
+  lstatSync,
   mkdirSync,
+  openSync,
   readFileSync,
   realpathSync,
-  statSync,
 } from 'node:fs'
 import { basename, dirname, join, relative } from 'node:path'
 import { UserError } from './errors.ts'
@@ -51,10 +55,38 @@ export function isTranscriptOf(transcript: string, home: string): boolean {
 }
 
 /**
- * The file that has an agy conversation in full, next to a shortened one. Refused when anything
+ * Opens a file once, so that what was checked is what gets read. Undefined when the path is a link,
+ * is not a file, fails the check, or no longer names what was opened.
+ */
+function openChecked(file: string, isExpected: () => boolean): number | undefined {
+  const { O_RDONLY, O_NOFOLLOW, O_NONBLOCK } = constants
+  let descriptor: number
+  try {
+    descriptor = openSync(file, O_RDONLY | O_NOFOLLOW | O_NONBLOCK)
+  } catch {
+    return undefined
+  }
+  const opened = fstatSync(descriptor, { bigint: true })
+  if (opened.isFile() && isExpected()) {
+    const named = lstatSync(file, { bigint: true, throwIfNoEntry: false })
+    if (named?.dev === opened.dev && named.ino === opened.ino) return descriptor
+  }
+  closeSync(descriptor)
+  return undefined
+}
+
+/** Opens a saved conversation of one of these config directories, for reading. */
+export function openTranscript(transcript: string, homes: string[]): number | undefined {
+  if (!existsSync(transcript)) return undefined
+  const file = realpathSync(transcript)
+  return openChecked(file, () => homes.some((home) => isTranscriptOf(file, home)))
+}
+
+/**
+ * Opens the file that has an agy conversation in full, next to a shortened one. Refused when anything
  * below agy's folder leads elsewhere, such as a symlink or an id with a path in it.
  */
-export function agyTranscript(conversation: string): string {
+export function openAgyTranscript(conversation: string): { file: string; descriptor: number } {
   if (!/^[a-z0-9][a-z0-9-]*$/i.test(conversation)) throw new UserError('Invalid conversation id.')
   const brain = agyBrainDir()
   const place = [conversation, '.system_generated', 'logs', 'transcript_full.jsonl']
@@ -62,10 +94,12 @@ export function agyTranscript(conversation: string): string {
   if (!existsSync(file)) {
     throw new UserError(`The agy conversation was not found: ${oneLine(file)}`)
   }
-  if (realpathSync(file) !== join(realpathSync(brain), ...place) || !statSync(file).isFile()) {
+  const expected = () => realpathSync(file) === join(realpathSync(brain), ...place)
+  const descriptor = openChecked(file, expected)
+  if (descriptor === undefined) {
     throw new UserError(`Not an agy conversation file: ${oneLine(file)}`)
   }
-  return file
+  return { file, descriptor }
 }
 
 /** Transcripts only grow, so an older copy is the beginning of the newer one. */

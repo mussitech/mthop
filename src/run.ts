@@ -20,8 +20,8 @@ import { identifyAgy } from './terminal.ts'
 import { agyArgs, ensureAgyShim } from './tools/agy.ts'
 import { claudeArgs } from './tools/claude.ts'
 import type { LaunchOptions } from './tools/tool.ts'
-import { oneLine, shellQuote } from './text.ts'
-import { agyTranscript, copyTranscript, isTranscriptOf } from './transcript.ts'
+import { oneLine, plainWord, shellWord } from './text.ts'
+import { copyTranscript, openAgyTranscript, openTranscript } from './transcript.ts'
 
 const STOP_SIGNALS = ['SIGTERM', 'SIGHUP'] as const
 const ARGS = { claude: claudeArgs, agy: agyArgs }
@@ -31,6 +31,9 @@ const TOOLS = { claude: 'Claude Code', agy: 'agy' }
 export function providerOf({ tool }: Account): string {
   return tool === 'claude' ? 'Anthropic' : "agy's provider"
 }
+
+/** Variables that make Claude Code send what it reads somewhere else than to Anthropic. */
+const OTHER_ENDPOINTS = ['ANTHROPIC_BASE_URL', 'CLAUDE_CODE_USE_BEDROCK', 'CLAUDE_CODE_USE_VERTEX']
 
 /** Variables that make Claude Code use one credential whatever the account. */
 const SHARED_CREDENTIALS = ['ANTHROPIC_API_KEY', 'ANTHROPIC_AUTH_TOKEN', 'CLAUDE_CODE_OAUTH_TOKEN']
@@ -163,9 +166,9 @@ export async function resumeFromBrief(
   const folder = mkdtempSync(join(briefs, `${process.pid}-`))
   const file = join(folder, 'brief.md')
 
-  const run = `mthop run ${shellQuote(previous.name)}`
-  const place = `-p ${shellQuote(cwd)}`
-  const agent = session.agent ? ` -a ${shellQuote(session.agent)}` : ''
+  const run = `mthop run ${shellWord(previous.name)}`
+  const place = `-p ${shellWord(cwd)}`
+  const agent = session.agent ? ` -a ${shellWord(session.agent)}` : ''
   const old = TOOLS[previous.tool]
   const resumes = previous.tool === 'agy' ? '--conversation' : '--resume'
   const tell = (lines: string[]) => {
@@ -176,7 +179,7 @@ export async function resumeFromBrief(
   }
   const wayBack = (under: string) => [
     `to bring the ${old} conversation of "${under}" back (the ${TOOLS[account.tool]} one then leaves the bus):`,
-    `  ${run} -n ${under} ${place}${agent} --new -- ${resumes} ${session.conversation}`,
+    `  ${run} -n ${under} ${place}${agent} --new -- ${resumes} ${plainWord(session.conversation)}`,
   ]
 
   const prompt = briefPrompt(file, options.prompt)
@@ -202,7 +205,7 @@ export async function resumeFromBrief(
   const { conversation } = bus.session(ended.name)
   const aside = toName(`${ended.name.slice(0, 56)}-${account.tool}`)
   const reopen = account.tool === 'agy' ? '--conversation' : '--resume'
-  const again = `mthop run ${shellQuote(account.name)} -n ${aside} ${place} -- ${reopen} ${conversation ?? ''}`
+  const again = `mthop run ${shellWord(account.name)} -n ${aside} ${place} -- ${reopen} ${plainWord(conversation ?? '')}`
   const after = `to reopen the ${TOOLS[account.tool]} conversation after that:`
   tell([...wayBack(ended.name), ...(conversation ? [after, `  ${again}`] : [])])
   return ended
@@ -223,33 +226,41 @@ function removeLeftovers(briefs: string): void {
 async function briefOf(session: Session, previous: Account, accounts: Account[]): Promise<Brief> {
   const { name, conversation, transcript } = session
   if (previous.tool === 'agy') {
-    const said = await readAgyBrief(agyTranscript(conversation ?? ''))
+    const { file, descriptor } = openAgyTranscript(conversation ?? '')
+    const said = await readAgyBrief(file, descriptor)
     if (!said) throw new UserError(`The agy conversation of "${name}" has nothing said in it.`)
     return said
   }
   // A move to another account that was declined leaves the path in the account it came from.
-  const saved =
-    transcript !== null &&
-    accounts.some(
-      (account) => account.tool === 'claude' && isTranscriptOf(transcript, claudeHome(account)),
-    )
-  const brief = saved ? await readBrief(transcript) : undefined
+  const homes = accounts.filter((account) => account.tool === 'claude').map(claudeHome)
+  const descriptor = transcript === null ? undefined : openTranscript(transcript, homes)
+  const brief =
+    transcript === null || descriptor === undefined
+      ? undefined
+      : await readBrief(transcript, descriptor)
   if (!brief) throw new UserError(`The conversation of "${name}" was not found, or it is empty.`)
   return brief
 }
 
 /** Lines of the question, short because the picker does not wrap them. */
 function briefTitle(
-  { name, agent }: Session,
+  { name, agent, conversation }: Session,
   brief: Brief,
   previous: Account,
   account: Account,
 ): string[] {
   const size = Math.ceil(Buffer.byteLength(brief.text) / 1024)
   const summary = brief.summarized ? 'the last summary and ' : ''
+  const asked = oneLine(brief.lastAsked)
+  const elsewhere =
+    account.tool === 'claude' ? OTHER_ENDPOINTS.filter((variable) => process.env[variable]) : []
   return [
     `${account.name} cannot open "${name}". It can start a new conversation with a brief.`,
-    `The brief (${size} KiB: ${summary}${brief.messages} messages) goes to ${providerOf(account)}.`,
+    `The brief goes to: ${providerOf(account)}`,
+    ...elsewhere.map((variable) => `A custom endpoint may receive it: ${variable} is set.`),
+    `Conversation: ${oneLine(conversation ?? '')}`,
+    ...(asked ? [`Last from you: ${asked.length > 50 ? `${asked.slice(0, 50)}...` : asked}`] : []),
+    `The brief: ${size} KiB, ${summary}${brief.messages} messages.`,
     'It is not the whole history: no tool calls, tool output or thinking.',
     'Anything typed in that chat, secrets included, goes along.',
     ...(agent
