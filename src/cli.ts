@@ -18,8 +18,9 @@ import { runMonitorTui } from './monitor/tui.ts'
 import type { FilterMode, SortKey, TimeWindow } from './monitor/types.ts'
 import { pick } from './picker.ts'
 import { render } from './prompts.ts'
-import { type Ended, needsBrief, resume, resumeFromBrief, run } from './run.ts'
-import { oneLine } from './text.ts'
+import { type Ended, needsBrief, providerOf, resume, resumeFromBrief, run } from './run.ts'
+import type { LaunchOptions } from './tools/tool.ts'
+import { oneLine, plainWord } from './text.ts'
 import { runUpdate } from './update.ts'
 import { type Limit, readUsage } from './usage.ts'
 
@@ -68,7 +69,7 @@ Options for run:
       --dangerous        Skip the tool's permission prompts
 
 Options for resume:
-      --on <account>     Continue on another account. From Claude Code to agy, asks first
+      --on <account>     Continue on another account. Between Claude Code and agy, asks first
                          and starts a new conversation with a brief of the old one
       --all              Choose among the sessions of every folder
       --dangerous        Skip the tool's permission prompts
@@ -282,22 +283,40 @@ async function resumeCommand(args: string[]): Promise<number> {
   const name = given ?? (await chooseSession(bus, values.all))
   if (!name) return CANCELLED_EXIT_CODE
   const options = { dangerous: values.dangerous, prompt: prompt.join(' ') || undefined, extraArgs }
-  const ended = needsBrief(bus, name, accounts(), values.on)
-    ? await resumeFromBrief(bus, name, accounts(), options, dataDirectory(), briefQuestion(name))
-    : await resume(bus, name, accounts(), values.on, options)
+  const { on } = values
+  const ended =
+    on !== undefined && needsBrief(bus, name, accounts(), on)
+      ? await resumeFromBrief(
+          bus,
+          name,
+          accounts(),
+          on,
+          options,
+          dataDirectory(),
+          briefQuestion(name, pickAccount(accounts(), on), options),
+        )
+      : await resume(bus, name, accounts(), on, options)
   return ended ? await followHandoffs(bus, ended) : CANCELLED_EXIT_CODE
 }
 
 /** Asks before a brief of a conversation leaves for another tool. Needs a terminal to ask in. */
-function briefQuestion(name: string): (title: string[]) => Promise<boolean> {
+function briefQuestion(
+  name: string,
+  account: Account,
+  { dangerous, prompt, extraArgs }: Pick<LaunchOptions, 'dangerous' | 'prompt' | 'extraArgs'>,
+): (title: string[]) => Promise<boolean> {
   const terminal = openTerminal()
   if (!terminal) {
+    // The prompt and the arguments may hold secrets, and errors end up in logs: they are not repeated.
+    const again = prompt || dangerous || extraArgs.length > 0
+    const how = again ? ', with the same prompt and options added again' : ''
     throw new UserError(
-      `A brief of "${name}" would go to agy's provider, so it needs your yes. Run this in a terminal: mthop resume ${name} --on agy`,
+      `A brief of "${name}" would go to ${providerOf(account)}, so it needs your yes. Run this in a terminal${how}: mthop resume ${plainWord(name)} --on ${plainWord(account.name)}`,
     )
   }
-  const rows = ['Start agy with the brief', 'Cancel']
-  return async (title) => (await pick(terminal.input, terminal.output, title, rows)) === 0
+  // Cancel comes first, so that a reflexive Enter sends nothing.
+  const rows = ['Cancel', `Start ${oneLine(account.name)} with the brief`]
+  return async (title) => (await pick(terminal.input, terminal.output, title, rows)) === 1
 }
 
 /**

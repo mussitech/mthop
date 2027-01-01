@@ -69,39 +69,54 @@ copy, because its history will be sent to the new one. The original stays in the
 mthop puts the copy in the other profile before that question, so it stays there if you decline.
 
 - Without `--on`, `resume` continues on the same account.
-- The conversation itself moves only between accounts of the same tool. For Claude Code to agy, see
-  below. An agy conversation cannot be opened in Claude Code, because agy does not export it.
+- The conversation itself moves only between accounts of the same tool. Between Claude Code and agy,
+  see below.
 - A name holds one conversation. When you `mthop run` a name that has one, it asks whether to continue it
   or to start a new one. A conversation keeps its agent: to change the agent, start a new one. `--new` starts a new one without asking.
   The older conversation is then only in the tool's own history.
 
-## From Claude Code to agy
+## Between Claude Code and agy
 
 ```sh
-mthop resume api --on agy
+mthop resume api --on agy       # a Claude Code session, in agy
+mthop resume api --on work      # an agy session, in Claude Code
 ```
 
-agy cannot open a Claude Code conversation, so mthop starts a **new** agy conversation under the same
-name, with the same project and pending messages, and tells it to read a brief of the old one. mthop
-asks first, in a terminal, because the brief goes to agy's provider.
+Neither tool can open the other's conversation, so mthop starts a **new** one under the same name,
+with the same project and pending messages, and tells it to read a brief of the old one. mthop asks
+first, in a terminal, because the brief goes to the provider of the chosen account: Anthropic for a
+Claude account, or the endpoint that your setup names. The question says so when
+`ANTHROPIC_BASE_URL`, `CLAUDE_CODE_USE_BEDROCK`, `CLAUDE_CODE_USE_VERTEX` or
+`CLAUDE_CODE_USE_FOUNDRY` is set in your shell. Claude Code's settings files are not checked, your own
+or the project's `.claude/settings.json`, so an endpoint defined there receives the brief without
+being named. The question shows the conversation and the start of your last message, and starts on
+"Cancel".
 
 - The brief is made on your machine, with no model call, so it works when the account is at its limit:
-  the last compaction summary, if any, the messages that compaction kept, and the text of your
-  messages, slash commands and Claude's answers after it. Over about 60,000 characters, the oldest go
-  first. Tool calls, tool output, thinking, system reminders and subagents are left out. Nothing filters what was said, so a secret typed in a message is in it.
-- Text that you took back with a rewind can still be in it: mthop reads the saved file in order and
-  does not follow its branches.
-- It is in a folder of its own under `~/.mthop/briefs`, readable only by you, while the agy session is
-  open. agy is started with `--add-dir` for that folder alone, so that it may read it. mthop removes it
-  when the session closes, and one left by a killed mthop at the next move.
-- A Claude Code agent (`-a`) does not carry over. `--dangerous`, a prompt and arguments after `--`
-  work as in any resume.
-- The Claude Code conversation is not changed. The name now holds the agy one, so mthop prints the
-  command that brings the old one back, and keeps it in `~/.mthop/moved.log`:
-  `mthop run claude -n api -p '<project>' --new -- --resume <id>`.
-- Going back takes the name, so the agy conversation leaves the bus. When agy reported its id, mthop
-  prints how to reopen it under another name:
-  `mthop run agy -n api-agy -p '<project>' -- --conversation <id>`.
+  the last compaction summary, if any, and what you and the agent wrote after it. Over about 60,000
+  characters, the oldest go first. Each line of what was said is quoted with `> `. Tool calls, tool
+  output, thinking and system messages are left out. Nothing filters what was said, so a secret typed
+  in the chat is in it.
+- From Claude Code, the brief also has the messages that compaction kept and your slash commands, and
+  leaves out system reminders and subagents. Text that you took back with a rewind can still be in it:
+  mthop reads the saved file in order and does not follow its branches.
+- From agy, mthop reads `transcript_full.jsonl` in agy's `brain` folder, and changes nothing there.
+  What mthop itself told agy is left out. A rewind is recognised when agy numbers the new steps again,
+  and what it undid is left out. A rewind with nothing typed after it, and rare leftovers of an
+  undone run, can stay in the brief. If the file is missing, has nothing said, or has a line in a form
+  that mthop does not know, such as a recording in your message, nothing is started.
+- A conversation that itself started from a brief carries only what was said in it, not the brief.
+- The brief is in a folder of its own under `~/.mthop/briefs`, readable only by you, while the new
+  session is open. The tool is started with `--add-dir` for that folder alone, so that it may read it.
+  mthop removes it when the session closes, and one left by a killed mthop at the next move.
+- An agent (`-a`) does not carry over. `--dangerous`, a prompt and arguments after `--` work as in any
+  resume.
+- The old conversation is not changed. The name now holds the new one, so mthop prints the command
+  that brings the old one back, and keeps it in `~/.mthop/moved.log`:
+  `mthop run claude -n api -p '<project>' --new -- --resume <id>`, or
+  `mthop run agy -n api -p '<project>' --new -- --conversation <id>`.
+- Going back takes the name, so the new conversation leaves the bus. When the tool reported its id,
+  mthop also prints how to reopen it under another name, such as `api-agy` or `api-claude`.
 
 ## When a session stops at a limit
 

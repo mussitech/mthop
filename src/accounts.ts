@@ -2,6 +2,7 @@ import { existsSync, readdirSync } from 'node:fs'
 import { delimiter, isAbsolute, join } from 'node:path'
 import type { ConfiguredAccounts } from './config.ts'
 import { UserError } from './errors.ts'
+import { oneLine } from './text.ts'
 
 export interface Account {
   name: string
@@ -66,7 +67,7 @@ export function pickAccount(accounts: Account[], name: string): Account {
     accounts.find((candidate) => candidate.name === name) ??
     accounts.find((candidate) => candidate.name === `claude-${name}`)
   if (account) return account
-  const known = accounts.map((candidate) => candidate.name).join(', ') || 'none'
+  const known = accounts.map((candidate) => oneLine(candidate.name)).join(', ') || 'none'
   throw new UserError(
     `No account named "${name}". You have: ${known}. To add one: mthop add <name>`,
   )

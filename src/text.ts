@@ -12,6 +12,29 @@ export function shellQuote(value: string): string {
   return `'${value.replaceAll("'", "'\\''")}'`
 }
 
+const UNPRINTABLE = new RegExp(`[\\n\\t\\u2028\\u2029]|${HIDDEN.source}`, 'gu')
+
+/** Also what would end the quotes, escape the next character or expand a history entry. */
+const ESCAPED = new RegExp(`['\\\\!]|${UNPRINTABLE.source}`, 'gu')
+
+/**
+ * One argument of a command that is shown to be copied. Characters that could act on a terminal are
+ * written as their bytes, in the `$'...'` form of bash and zsh, and so are quotes, `\` and `!`.
+ * The last two take that form too: fish and tcsh read them inside plain single quotes.
+ */
+export function shellWord(value: string): string {
+  if (value.search(UNPRINTABLE) === -1 && !/[\\!]/.test(value)) return shellQuote(value)
+  const escaped = value.replace(ESCAPED, (character) =>
+    [...Buffer.from(character)].map((byte) => `\\x${byte.toString(16).padStart(2, '0')}`).join(''),
+  )
+  return `$'${escaped}'`
+}
+
+/** The same, left bare when it is a plain name or id. */
+export function plainWord(value: string): string {
+  return /^[\w-]+$/.test(value) ? value : shellWord(value)
+}
+
 /** The same, on a single line: for names and paths inside a table, a title or an error. */
 export function oneLine(text: string): string {
   return visible(text).replace(/\s+/g, ' ').trim()

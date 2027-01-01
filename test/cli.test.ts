@@ -17,7 +17,7 @@ import { setTimeout as sleep } from 'node:timers/promises'
 import { fileURLToPath } from 'node:url'
 import { MAX_PENDING } from '../src/bus.ts'
 import { ensureAgyShim } from '../src/tools/agy.ts'
-import { temporaryDirectory } from './helpers.ts'
+import { agyConversation, asked, temporaryDirectory } from './helpers.ts'
 
 const CLI = fileURLToPath(new URL('../src/cli.ts', import.meta.url))
 
@@ -155,6 +155,84 @@ test('resume continues the conversation on another account and leaves the origin
   const copy = join(home, '.claude-work', 'projects', 'slug')
   assert.equal(readFileSync(join(copy, 'abc', 'result.txt'), 'utf8'), 'extra')
   assert.equal(readFileSync(join(home, '.claude/projects/slug/abc.jsonl'), 'utf8'), 'history')
+  assert.match(cli('peers').stdout, /api +offline +claude-work/)
+})
+
+/** A closed agy session "api" with a saved conversation. */
+function agySession({ cli, env, project, home }: ReturnType<typeof machine>): void {
+  env['MTHOP_AGY_BRAIN'] = join(home, 'brain')
+  agyConversation(join(home, 'brain'), 'id', [asked(0, 'the request')])
+  cli('run', 'agy', '-p', project, '-n', 'api')
+  const db = new DatabaseSync(join(home, 'bus', 'bus.db'))
+  db.exec("UPDATE sessions SET conversation = 'id'")
+  db.close()
+}
+
+test('a move from agy needs a terminal, and says what to type in one', (t) => {
+  const stand = machine(t, '')
+  const { cli } = stand
+  agySession(stand)
+  const { status, stderr } = cli('resume', 'api', '--on', 'work')
+  assert.equal(status, 1)
+  assert.match(stderr, /to Anthropic.*in a terminal: mthop resume api --on claude-work\n$/)
+  assert.match(cli('peers').stdout, /api +offline +agy/)
+})
+
+test('the error without a terminal repeats no prompt or argument, in both directions', (t) => {
+  const { cli, project } = machine(t, '')
+  cli('run', 'agy', '-p', project, '-n', 'api')
+  cli('run', 'claude', '-p', project, '-n', 'web')
+  for (const [name, on, account] of [
+    ['api', 'work', 'claude-work'],
+    ['web', 'agy', 'agy'],
+  ] as const) {
+    const args = ['secret-prompt', '--on', on, '--dangerous', '--', '--key', 'secret-value']
+    const { status, stderr } = cli('resume', name, ...args)
+    assert.equal(status, 1)
+    const command = `with the same prompt and options added again: mthop resume ${name} --on ${account}\n`
+    assert.ok(stderr.endsWith(command), stderr)
+    assert.doesNotMatch(stderr, /secret|--key|--dangerous/)
+  }
+})
+
+/** Lets the CLI take its pipes for a terminal, so that keys can be sent to its question. */
+const TERMINAL = `data:text/javascript,${encodeURIComponent(
+  'process.stdin.isTTY = process.stdout.isTTY = true; process.stdin.setRawMode = () => {}',
+)}`
+
+/** The row that was highlighted each time the question was drawn. */
+function highlighted(output: string): (string | undefined)[] {
+  return output
+    .split('\u001b[1m> ')
+    .slice(1)
+    .map((part) => part.split('\u001b[0m')[0])
+}
+
+test('a move starts nothing on Enter, and starts only on the explicit yes', (t) => {
+  const stand = machine(
+    t,
+    `if (process.argv.some((arg) => arg.startsWith('--add-dir='))) console.log('started with a brief')`,
+  )
+  const { cli, env, home } = stand
+  agySession(stand)
+  const answer = (input: string) =>
+    spawnSync(process.execPath, ['--import', TERMINAL, CLI, 'resume', 'api', '--on', 'work'], {
+      env,
+      input,
+      encoding: 'utf8',
+    })
+
+  const refused = answer('\r')
+  assert.equal(refused.status, 130, refused.stderr)
+  assert.deepEqual(highlighted(refused.stdout), ['Cancel'])
+  assert.doesNotMatch(refused.stdout, /started with a brief/)
+  assert.equal(existsSync(join(home, 'bus', 'briefs')), false)
+  assert.match(cli('peers').stdout, /api +offline +agy/)
+
+  const accepted = answer('\u001b[B\r')
+  assert.equal(accepted.status, 0, accepted.stderr)
+  assert.deepEqual(highlighted(accepted.stdout), ['Cancel', 'Start claude-work with the brief'])
+  assert.match(accepted.stdout, /started with a brief/)
   assert.match(cli('peers').stdout, /api +offline +claude-work/)
 })
 

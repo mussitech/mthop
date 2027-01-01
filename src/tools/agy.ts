@@ -8,6 +8,17 @@ import type { LaunchOptions } from './tool.ts'
 
 const SHIM_HEADER = '#!/bin/sh\n# Managed by mthop'
 
+/** The last words of what mthop itself says to agy, right before the task. */
+export const AGY_LISTEN_END = 'Do not poll it or wait for it.'
+const AGY_LISTEN = `To receive messages, run \`mthop listen\` as a background command now, and again each time it ends. It ends when messages arrive and prints them. ${AGY_LISTEN_END}`
+/** The task when the user gave none. */
+export const AGY_NO_TASK = 'Start it, then end your turn and wait for your user.'
+
+/** Where agy keeps what was said in each conversation. */
+export function agyBrainDir(): string {
+  return process.env['MTHOP_AGY_BRAIN'] ?? join(homedir(), '.gemini', 'antigravity-cli', 'brain')
+}
+
 export interface AgyShimOptions {
   binDir?: string
   nodePath?: string
@@ -48,9 +59,8 @@ export function ensureAgyShim(options: AgyShimOptions = {}): void {
  * background command ends. So the agent itself keeps `mthop listen` running.
  */
 export function agyArgs(options: LaunchOptions): string[] {
-  const listen = `To receive messages, run \`mthop listen\` as a background command now, and again each time it ends. It ends when messages arrive and prints them. Do not poll it or wait for it.`
-  const task = options.prompt ?? 'Start it, then end your turn and wait for your user.'
-  const prompt = `${introduction(options.name)}\n${listen}\n\n${task}`
+  const task = options.prompt ?? AGY_NO_TASK
+  const prompt = `${introduction(options.name)}\n${AGY_LISTEN}\n\n${task}`
 
   const args: string[] = []
   if (options.conversation) args.push('--conversation', options.conversation)

@@ -1,9 +1,9 @@
 import assert from 'node:assert/strict'
-import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs'
+import { existsSync, mkdirSync, readFileSync, symlinkSync, writeFileSync, closeSync } from 'node:fs'
 import { join } from 'node:path'
 import { test } from 'node:test'
-import { copyTranscript } from '../src/transcript.ts'
-import { temporaryDirectory } from './helpers.ts'
+import { copyTranscript, openAgyTranscript } from '../src/transcript.ts'
+import { agyConversation, asked, temporaryDirectory } from './helpers.ts'
 
 test('updates an older copy but never overwrites one that diverged', (t) => {
   const root = temporaryDirectory(t)
@@ -42,4 +42,27 @@ test('copies nothing but conversations of the account', (t) => {
     }, /Not a conversation/)
   }
   assert.equal(existsSync(join(root, 'b')), false)
+})
+
+test('reads nothing but the file of the agy conversation', (t) => {
+  const root = temporaryDirectory(t)
+  const brain = join(root, 'brain')
+  process.env['MTHOP_AGY_BRAIN'] = brain
+  const file = agyConversation(brain, 'id', [asked(0, 'the request')])
+  const opened = openAgyTranscript('id')
+  closeSync(opened.descriptor)
+  assert.equal(opened.file, file)
+
+  const outside = agyConversation(root, 'outside', [asked(0, 'not this one')])
+  symlinkSync(join(root, 'outside'), join(brain, 'linked-folder'))
+  mkdirSync(join(brain, 'linked-file', '.system_generated', 'logs'), { recursive: true })
+  symlinkSync(
+    outside,
+    join(brain, 'linked-file', '.system_generated', 'logs', 'transcript_full.jsonl'),
+  )
+  for (const id of ['linked-folder', 'linked-file']) {
+    assert.throws(() => openAgyTranscript(id), /Not an agy conversation file/)
+  }
+  assert.throws(() => openAgyTranscript('../outside'), /Invalid conversation id/)
+  assert.throws(() => openAgyTranscript('gone'), /was not found/)
 })

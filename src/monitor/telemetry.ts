@@ -7,8 +7,8 @@ import {
   readSync,
   statSync,
 } from 'node:fs'
-import { homedir } from 'node:os'
 import { basename, join } from 'node:path'
+import { agyBrainDir } from '../tools/agy.ts'
 import { estimateCostUsd, modelContextLimit } from './pricing.ts'
 import type { SubagentSnapshot, TimeWindow, TokenTotals } from './types.ts'
 
@@ -329,10 +329,6 @@ function parseAgyLine(entry: CachedFile, line: string, fallbackTime: number): vo
   }
 }
 
-function defaultAgyBrainDir(): string {
-  return process.env['MTHOP_AGY_BRAIN'] ?? join(homedir(), '.gemini', 'antigravity-cli', 'brain')
-}
-
 export class TranscriptCache {
   readonly #files = new Map<string, CachedFile>()
   readonly #meta = new Map<string, CachedMeta>()
@@ -349,7 +345,7 @@ export class TranscriptCache {
   }
 
   agyTranscriptPath(conversationId: string): string {
-    const brain = this.#agyBrainDir ?? defaultAgyBrainDir()
+    const brain = this.#agyBrainDir ?? agyBrainDir()
     return join(brain, conversationId, '.system_generated', 'logs', 'transcript.jsonl')
   }
 
