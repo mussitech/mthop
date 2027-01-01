@@ -1,11 +1,20 @@
 import assert from 'node:assert/strict'
-import { mkdirSync, realpathSync, rmdirSync, symlinkSync } from 'node:fs'
+import {
+  existsSync,
+  mkdirSync,
+  readdirSync,
+  realpathSync,
+  rmdirSync,
+  symlinkSync,
+  writeFileSync,
+} from 'node:fs'
 import { join } from 'node:path'
 import { test, type TestContext } from 'node:test'
 import { Bus } from '../src/bus.ts'
 import { readConfig, writeConfig } from '../src/config.ts'
-import { isInside, resolveDataFolder } from '../src/private.ts'
-import { temporaryDirectory } from './helpers.ts'
+import { DataFolder, isInside } from '../src/private.ts'
+import { resumeFromBrief } from '../src/run.ts'
+import { agyConversation, asked, session, temporaryDirectory } from './helpers.ts'
 
 const windows = {
   skip: process.platform !== 'win32' && 'POSIX modes keep the data folder private elsewhere',
@@ -46,10 +55,10 @@ test(
     process.env['USERPROFILE'] = shared
     for (const directory of [join(shared, 'mthop-test'), join(junction, 'mthop-test')]) {
       const refused = /inside your Windows user folder/
-      assert.throws(() => new Bus(directory), refused)
-      assert.throws(() => readConfig(directory), refused)
+      assert.throws(() => new Bus(DataFolder.resolve(directory)), refused)
+      assert.throws(() => readConfig(DataFolder.resolve(directory)), refused)
       assert.throws(() => {
-        writeConfig(directory, { accounts: {}, handoff: {} })
+        writeConfig(DataFolder.resolve(directory), { accounts: {}, handoff: {} })
       }, refused)
     }
   },
@@ -61,16 +70,71 @@ test('on Windows, uses where a junction to the data folder really leads', window
   mkdirSync(target)
   const junction = join(root, 'link')
   makeJunction(t, target, junction)
-  assert.equal(resolveDataFolder(join(junction, 'data')), join(realpathSync.native(target), 'data'))
+  const { path } = DataFolder.resolve(join(junction, 'data'))
+  assert.equal(path, join(realpathSync.native(target), 'data'))
 })
 
 test('on Windows, refuses a link inside the data folder', windows, (t) => {
   const root = temporaryDirectory(t)
   const data = join(root, 'data')
-  new Bus(data).close()
+  new Bus(DataFolder.resolve(data)).close()
   const elsewhere = join(root, 'elsewhere')
   mkdirSync(elsewhere)
   makeJunction(t, elsewhere, join(data, 'briefs'))
-  assert.throws(() => new Bus(data), /is a link/)
-  assert.throws(() => readConfig(data), /is a link/)
+  assert.throws(() => new Bus(DataFolder.resolve(data)), /is a link/)
+  assert.throws(() => readConfig(DataFolder.resolve(data)), /is a link/)
+})
+
+test('keeps to the folder it resolved, wherever the same value would lead later', (t) => {
+  const first = temporaryDirectory(t)
+  const later = temporaryDirectory(t)
+  const before = process.cwd()
+  t.after(() => {
+    process.chdir(before)
+  })
+  process.chdir(first)
+  const folder = DataFolder.resolve('data')
+  process.chdir(later)
+
+  new Bus(folder).close()
+  writeConfig(folder, { accounts: { 'claude-a': first }, handoff: {} })
+  assert.deepEqual(readConfig(folder).accounts, { 'claude-a': first })
+  for (const file of ['bus.db', 'config.json']) {
+    assert.equal(existsSync(join(first, 'data', file)), true, file)
+  }
+  assert.deepEqual(readdirSync(later), [])
+})
+
+test('on Windows, writes no brief through a link made during the question', windows, async (t) => {
+  const home = temporaryDirectory(t)
+  // Found on PATH and never started, because the brief is refused first.
+  writeFileSync(join(home, 'claude.exe'), '')
+  // Each test file runs in its own process, so these need no restoring.
+  process.env['PATH'] = home
+  process.env['MTHOP_AGY_BRAIN'] = join(home, 'brain')
+  agyConversation(join(home, 'brain'), 'id', [asked(0, 'the request')])
+  const elsewhere = join(home, 'elsewhere')
+  mkdirSync(elsewhere)
+  const bus = new Bus(DataFolder.resolve(join(home, 'data')))
+  t.after(() => {
+    bus.close()
+  })
+  bus.register(session({ name: 'api', account: 'agy', cwd: home, pid: 0, conversation: 'id' }))
+
+  const moved = resumeFromBrief(
+    bus,
+    'api',
+    [
+      { name: 'claude', tool: 'claude', home: undefined },
+      { name: 'agy', tool: 'agy', home: undefined },
+    ],
+    'claude',
+    { dangerous: false, prompt: undefined, extraArgs: [] },
+    () => {
+      makeJunction(t, elsewhere, join(bus.folder.path, 'briefs'))
+      return Promise.resolve(true)
+    },
+  )
+  await assert.rejects(moved, /is a link/)
+  assert.deepEqual(readdirSync(elsewhere), [])
 })

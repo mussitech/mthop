@@ -146,8 +146,8 @@ export function needsBrief(
  * Starts a new conversation of the other tool under the session's name, which reads a brief of its
  * old one. Nothing is written or started unless `confirm` says so. Undefined when it says no.
  *
- * The brief has a folder of its own under `<directory>/briefs` while the session is open. The way
- * back is also kept in `<directory>/moved.log`, because the name no longer says it.
+ * The brief has a folder of its own under `briefs`, in the data folder, while the session is open.
+ * The way back is also kept in `moved.log` there, because the name no longer says it.
  */
 export async function resumeFromBrief(
   bus: Bus,
@@ -155,7 +155,6 @@ export async function resumeFromBrief(
   accounts: Account[],
   accountName: string,
   options: SharedOptions,
-  directory: string,
   confirm: (title: string[]) => Promise<boolean>,
 ): Promise<Ended | undefined> {
   const session = closedSession(bus, name)
@@ -166,7 +165,9 @@ export async function resumeFromBrief(
   const brief = await briefOf(session, previous, accounts)
   if (!(await confirm(briefTitle(session, brief, previous, account)))) return undefined
 
-  const briefs = join(directory, 'briefs')
+  // The wait for the yes has no limit: what held when the folder was resolved may not hold now.
+  bus.folder.refuseLinks()
+  const briefs = join(bus.folder.path, 'briefs')
   mkdirSync(briefs, { recursive: true, mode: 0o700 })
   removeLeftovers(briefs)
   // Named after this launcher, to tell later whether it still runs, and unique to it.
@@ -180,9 +181,11 @@ export async function resumeFromBrief(
   const resumes = previous.tool === 'agy' ? '--conversation' : '--resume'
   const tell = (lines: string[]) => {
     const text = lines.map((line) => `mthop: ${line}\n`).join('')
-    const log = join(directory, 'moved.log')
-    appendFileSync(log, `# ${new Date().toISOString()}\n${text}`, { mode: 0o600 })
+    // Said first, so that it is not lost if the log cannot be written.
     process.stderr.write(text)
+    bus.folder.refuseLinks()
+    const log = join(bus.folder.path, 'moved.log')
+    appendFileSync(log, `# ${new Date().toISOString()}\n${text}`, { mode: 0o600 })
   }
   const wayBack = (under: string) => [
     `to bring the ${old} conversation of "${under}" back (the ${TOOLS[account.tool]} one then leaves the bus):`,
@@ -312,6 +315,8 @@ async function start(
     result = await runInTerminal(command, args, session.cwd, {
       ...accountEnvironment(account),
       ...env,
+      // What runs inside reaches this bus from any folder, without following the way to it again.
+      MTHOP_HOME: bus.folder.path,
       MTHOP_SESSION: session.name,
       MTHOP_LAUNCHER: String(session.pid),
     })

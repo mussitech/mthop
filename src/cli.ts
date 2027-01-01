@@ -24,7 +24,7 @@ import { renderOnce } from './monitor/render.ts'
 import { runMonitorTui } from './monitor/tui.ts'
 import type { FilterMode, SortKey, TimeWindow } from './monitor/types.ts'
 import { pick } from './picker.ts'
-import { resolveDataFolder } from './private.ts'
+import { DataFolder } from './private.ts'
 import { render } from './prompts.ts'
 import { type Ended, needsBrief, providerOf, resume, resumeFromBrief, run } from './run.ts'
 import type { LaunchOptions } from './tools/tool.ts'
@@ -128,15 +128,18 @@ function table(rows: string[][]): string {
     .join('\n')
 }
 
-let dataFolder: string | undefined
+let resolved: DataFolder | undefined
 
-/** Resolved once, so that nothing swapped later on the way to it moves where the data goes. */
-function dataDirectory(): string {
-  return (dataFolder ??= resolveDataFolder(process.env['MTHOP_HOME'] ?? join(homedir(), '.mthop')))
+/**
+ * Resolved once in each process. A session that is started gets the result as MTHOP_HOME, so that
+ * what runs in it reaches the same folder.
+ */
+function dataFolder(): DataFolder {
+  return (resolved ??= DataFolder.resolve(process.env['MTHOP_HOME'] ?? join(homedir(), '.mthop')))
 }
 
 function openBus(): Bus {
-  return new Bus(dataDirectory())
+  return new Bus(dataFolder())
 }
 
 function resolveCwd(): string {
@@ -189,7 +192,7 @@ function refuseInsideSession(command: string): void {
 }
 
 function accounts() {
-  return findAccounts(homedir(), process.env['PATH'] ?? '', readConfig(dataDirectory()).accounts)
+  return findAccounts(homedir(), process.env['PATH'] ?? '', readConfig(dataFolder()).accounts)
 }
 
 /** Splits off the arguments after `--`, which belong to the tool. */
@@ -303,7 +306,6 @@ async function resumeCommand(args: string[]): Promise<number> {
           accounts(),
           on,
           options,
-          dataDirectory(),
           briefQuestion(name, pickAccount(accounts(), on), options),
         )
       : await resume(bus, name, accounts(), on, options)
@@ -340,7 +342,7 @@ async function followHandoffs(bus: Bus, first: Ended): Promise<number> {
     const target = await offerHandoff(
       bus,
       ended.name,
-      readConfig(dataDirectory()).handoff,
+      readConfig(dataFolder()).handoff,
       openTerminal,
     )
     if (!target) break
@@ -362,7 +364,7 @@ function handoffCommand(args: string[]): void {
     options: { off: { type: 'boolean', default: false } },
   })
   const [from, ...targets] = positionals
-  const config = readConfig(dataDirectory())
+  const config = readConfig(dataFolder())
   if (!from) {
     const rows = Object.entries(config.handoff).map(([name, to]) => [name, to.join(', ')])
     if (rows.length > 0) print(table([['STOPPED ON', 'OFFERS'], ...rows]))
@@ -373,7 +375,7 @@ function handoffCommand(args: string[]): void {
     throw new UserError('Usage: mthop handoff <account> <other account>... | <account> --off')
   }
   const next = setHandoff(config, accounts(), from, targets)
-  writeConfig(dataDirectory(), next)
+  writeConfig(dataFolder(), next)
   const { name } = pickAccount(accounts(), from)
   const offered = next.handoff[name]?.join(', ')
   print(
@@ -482,11 +484,11 @@ async function addCommand(args: string[]): Promise<number> {
   const [name, ...rest] = positionals
   if (!name || rest.length > 0) throw new UserError('Usage: mthop add <name> [--dir <path>]')
   requireTool('claude')
-  const config = readConfig(dataDirectory())
+  const config = readConfig(dataFolder())
   const account = prepareAccount(name, values.dir, homedir(), config.accounts)
   const isNew = !config.accounts[account.name] && !isClaudeHome(account.home)
   const added = { ...config.accounts, [account.name]: account.home }
-  writeConfig(dataDirectory(), { ...config, accounts: added })
+  writeConfig(dataFolder(), { ...config, accounts: added })
   print(`Added ${account.name} (${oneLine(account.home)}).`)
   if (isNew) {
     print('It starts empty: plugins, settings, agents and skills of other accounts are not copied.')

@@ -5,20 +5,49 @@ import { UserError } from './errors.ts'
 import { oneLine } from './text.ts'
 
 /**
- * The path to use for the data folder. Everything in the folder must be reached through what this
- * returns, never through `directory` again. POSIX modes keep the folder private, so there that is
- * `directory` as given. They do nothing on Windows, where the folder has to be inside the user's own
- * profile instead: what is created there inherits an access list for that user, SYSTEM and
- * Administrators only. There the path returned is where `directory` really leads, so that a junction
- * on the way, swapped later, moves nothing. mthop does not read or change access lists, so sharing
- * added by hand to the profile, or to a folder in it, still applies. Not covered either: a volume
- * mounted inside the profile, or a folder moved in with its old permissions.
+ * The data folder, checked. Only `resolve` makes one, so nothing is opened in a folder that was not
+ * checked, and everything is reached through `path`, never through the value it came from again.
  */
-export function resolveDataFolder(directory: string): string {
-  if (process.platform !== 'win32') return directory
+export class DataFolder {
+  /** Absolute. */
+  readonly #path: string
+
+  private constructor(path: string) {
+    this.#path = path
+  }
+
+  get path(): string {
+    return this.#path
+  }
+
+  static resolve(directory: string): DataFolder {
+    if (directory === '') {
+      throw new UserError('MTHOP_HOME is empty. Unset it, or set it to a folder.')
+    }
+    return new DataFolder(locate(directory))
+  }
+
+  /** On Windows, looks again for a link in the folder, for a write that comes after a wait. */
+  refuseLinks(): void {
+    if (process.platform === 'win32') refuseLinks(this.#path)
+  }
+}
+
+/**
+ * Where to keep the data. POSIX modes keep the folder private, so there that is `directory`, made
+ * absolute. They do nothing on Windows, where the folder has to be inside the user's own profile
+ * instead: what is created there inherits an access list for that user, SYSTEM and Administrators
+ * only. There the path returned is where `directory` really leads, so that a junction on the way,
+ * swapped later, moves nothing. mthop does not read or change access lists, so sharing added by
+ * hand to the profile, or to a folder in it, still applies. Not covered either: a volume mounted
+ * inside the profile, or a folder moved in with its old permissions.
+ */
+function locate(directory: string): string {
+  if (process.platform !== 'win32') return resolve(directory)
   // Asked of the system: USERPROFILE, which homedir() reads, can be set by anything.
   const profile = userInfo().homedir
-  const real = realLocation(resolve(directory))
+  // Asked twice at most: another mthop may be making the folder for the first time right now.
+  const real = realLocation(resolve(directory)) ?? realLocation(resolve(directory))
   if (real === undefined || !isInside(realpathSync.native(profile), real)) {
     throw new UserError(
       `${oneLine(directory)} is not a folder inside your Windows user folder (${oneLine(profile)}). mthop keeps its data only there, where other users cannot write. Change MTHOP_HOME.`,
@@ -55,7 +84,8 @@ export function isInside(folder: string, path: string): boolean {
 
 /**
  * Where a path really leads, with symlinks, junctions and short names resolved, whether or not all
- * of it exists yet. Undefined when that cannot be told, as for a link that leads nowhere.
+ * of it exists yet. Undefined when that cannot be told, as for a link that leads nowhere, or a part
+ * that appeared while it was being resolved.
  */
 function realLocation(path: string): string | undefined {
   const missing: string[] = []
@@ -67,7 +97,13 @@ function realLocation(path: string): string | undefined {
       missing.unshift(basename(current))
       current = parent
     }
-    return join(realpathSync.native(current), ...missing)
+    const real = realpathSync.native(current)
+    // A part made since it was looked for was not followed, and may be a junction.
+    const [first] = missing
+    if (first !== undefined && lstatSync(join(real, first), { throwIfNoEntry: false })) {
+      return undefined
+    }
+    return join(real, ...missing)
   } catch {
     return undefined
   }

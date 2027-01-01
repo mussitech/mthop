@@ -16,6 +16,7 @@ import { Bus } from '../src/bus.ts'
 import { resumeFromBrief } from '../src/run.ts'
 import { introduction } from '../src/prompts.ts'
 import { agyArgs } from '../src/tools/agy.ts'
+import { DataFolder } from '../src/private.ts'
 import { agyConversation, asked, madeAt, session, step, temporaryDirectory } from './helpers.ts'
 
 /** For tests with stand-in tools, which only POSIX systems can run. */
@@ -172,7 +173,7 @@ test('a move from agy starts Claude only on yes, and says how to go back', posix
   chmodSync(join(home, 'claude'), 0o755)
   process.env['PATH'] = [home, process.env['PATH']].join(delimiter)
   process.env['MTHOP_AGY_BRAIN'] = brain
-  const bus = new Bus(join(home, 'bus'))
+  const bus = new Bus(DataFolder.resolve(join(home, 'bus')))
   t.after(() => {
     bus.close()
   })
@@ -185,7 +186,7 @@ test('a move from agy starts Claude only on yes, and says how to go back', posix
   const options = { dangerous: false, prompt: 'go on', extraArgs: ['--model', 'x'] }
   const questions: string[] = []
   const move = (yes: boolean) =>
-    resumeFromBrief(bus, 'api', accounts, 'claude-a', options, join(home, 'bus'), (title) => {
+    resumeFromBrief(bus, 'api', accounts, 'claude-a', options, (title) => {
       questions.push(title.join('\n'))
       return Promise.resolve(yes)
     })
@@ -240,7 +241,7 @@ test('a move to agy changes nothing on no, and on yes says how to go back', posi
   // Each test file runs in its own process, so these need no restoring.
   process.env['PATH'] = [home, process.env['PATH']].join(delimiter)
   process.env['MTHOP_AGY_BIN'] = join(home, 'none')
-  const bus = new Bus(join(home, 'bus'))
+  const bus = new Bus(DataFolder.resolve(join(home, 'bus')))
   t.after(() => {
     bus.close()
   })
@@ -252,9 +253,7 @@ test('a move to agy changes nothing on no, and on yes says how to go back', posi
   ]
   const options = { dangerous: false, prompt: undefined, extraArgs: [] }
   const move = (yes: boolean) =>
-    resumeFromBrief(bus, 'api', accounts, 'agy', options, join(home, 'bus'), () =>
-      Promise.resolve(yes),
-    )
+    resumeFromBrief(bus, 'api', accounts, 'agy', options, () => Promise.resolve(yes))
   const stderr = t.mock.method(process.stderr, 'write', () => true)
 
   const unchanged = bus.session('api')

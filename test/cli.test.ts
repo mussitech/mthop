@@ -2,10 +2,12 @@ import assert from 'node:assert/strict'
 import { spawn, spawnSync } from 'node:child_process'
 import {
   chmodSync,
+  copyFileSync,
   existsSync,
   mkdirSync,
   readFileSync,
   realpathSync,
+  rmSync,
   statSync,
   writeFileSync,
 } from 'node:fs'
@@ -16,6 +18,7 @@ import { test, type TestContext } from 'node:test'
 import { setTimeout as sleep } from 'node:timers/promises'
 import { fileURLToPath } from 'node:url'
 import { Bus, MAX_PENDING, type Session } from '../src/bus.ts'
+import { DataFolder } from '../src/private.ts'
 import { ensureAgyShim } from '../src/tools/agy.ts'
 import { agyConversation, asked, session, temporaryDirectory } from './helpers.ts'
 
@@ -173,7 +176,7 @@ function closedSession(
   { project, home }: ReturnType<typeof machine>,
   fields: Partial<Session>,
 ): void {
-  const bus = new Bus(join(home, 'bus'))
+  const bus = new Bus(DataFolder.resolve(join(home, 'bus')))
   bus.register(session({ cwd: project, pid: 0, ...fields }))
   bus.close()
 }
@@ -261,6 +264,57 @@ test('a move starts on the explicit yes', posix, (t) => {
   assert.match(accepted.stdout, /started with a brief/)
   assert.match(cli('peers').stdout, /api +offline +claude-work/)
 })
+
+test('a relative MTHOP_HOME is one folder for the brief and for the started tool', posix, (t) => {
+  // This stand-in, which runs in the project folder, says where it was sent.
+  const stand = machine(
+    t,
+    `const file = /Read the file (\\S+)/.exec(process.argv.at(-1))[1]
+    console.log(JSON.stringify({ folder: process.env.MTHOP_HOME, file, found: require('node:fs').existsSync(file) }))`,
+  )
+  const { env, home } = stand
+  agySession(stand)
+  env['MTHOP_HOME'] = 'bus'
+  const args = ['--import', TERMINAL, CLI, 'resume', 'api', '--on', 'work']
+  const input = '\u001b[B\r'
+  const { stdout, stderr } = spawnSync(process.execPath, args, {
+    env,
+    cwd: home,
+    input,
+    encoding: 'utf8',
+  })
+  const folder = join(realpathSync(home), 'bus')
+  const report = /\{"folder".*$/m.exec(stdout)?.[0]
+  assert.ok(report, stderr)
+  const parsed: unknown = JSON.parse(report)
+  assert.ok(typeof parsed === 'object' && parsed !== null && 'file' in parsed)
+  assert.ok(typeof parsed.file === 'string' && parsed.file.startsWith(join(folder, 'briefs')))
+  assert.deepEqual(parsed, { folder, file: parsed.file, found: true })
+})
+
+test(
+  'on Windows, a tool that is only a script does not hide the others',
+  { skip: process.platform !== 'win32' && 'script endings exist only on Windows' },
+  (t) => {
+    const { env, cli, home } = machine(t, '')
+    const bin = join(home, 'bin')
+    rmSync(join(bin, 'claude.exe'))
+    writeFileSync(join(bin, 'claude.cmd'), '')
+    // Has to start, unlike the empty stand-in: node answers agy's commands with an error.
+    copyFileSync(process.execPath, join(bin, 'agy.exe'))
+    env['PATH'] = bin
+
+    const listed = cli('accounts')
+    assert.equal(listed.status, 0, listed.stderr)
+    assert.match(listed.stdout, /^claude-work +claude +unknown: needs claude\.exe/m)
+    assert.match(listed.stdout, /^agy +agy +/m)
+    const usage = cli('usage')
+    assert.equal(usage.status, 0, usage.stderr)
+    assert.match(usage.stdout, /^claude-work +/m)
+    assert.match(usage.stdout, /^agy +/m)
+    assert.match(usage.stderr, /claude is only a script/)
+  },
+)
 
 /** Stands in for the tools' sign-in: `auth login` signs in unless the test forbids it. */
 const SIGN_IN = `const fs = require('node:fs'), args = process.argv.slice(2).join(' ')

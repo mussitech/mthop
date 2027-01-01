@@ -2,7 +2,7 @@ import { chmodSync, closeSync, existsSync, mkdirSync, openSync, readdirSync } fr
 import { join } from 'node:path'
 import { DatabaseSync, type SQLOutputValue } from 'node:sqlite'
 import { UserError } from './errors.ts'
-import { resolveDataFolder } from './private.ts'
+import type { DataFolder } from './private.ts'
 import { isAlive, restartedSince } from './process.ts'
 import { oneLine, visible } from './text.ts'
 
@@ -209,9 +209,12 @@ function useWriteAheadLog(db: DatabaseSync): void {
 /** The shared mailbox: one SQLite file that every session on the machine opens directly. */
 export class Bus {
   readonly #db: DatabaseSync
+  /** Where the bus is, for what else is kept beside it. */
+  readonly folder: DataFolder
 
-  constructor(directory: string) {
-    const folder = resolveDataFolder(directory)
+  constructor(dataFolder: DataFolder) {
+    this.folder = dataFolder
+    const folder = dataFolder.path
     const file = join(folder, 'bus.db')
     // List first, then look for our files: another process may be creating the bus right now, and
     // whatever it had written by the time of the listing came after the file looked for.

@@ -7,6 +7,7 @@ import { test } from 'node:test'
 import { fileURLToPath } from 'node:url'
 import { Bus, MAX_BODY_BYTES, MAX_MESSAGES_PER_MINUTE } from '../src/bus.ts'
 import { listen } from '../src/listen.ts'
+import { DataFolder } from '../src/private.ts'
 import { render } from '../src/prompts.ts'
 import {
   assertPrivate,
@@ -34,7 +35,7 @@ const modes = {
 
 test('keeps the bus private to its owner', modes, (t) => {
   const directory = join(temporaryDirectory(t), 'bus')
-  new Bus(directory).close()
+  new Bus(DataFolder.resolve(directory)).close()
   assertPrivate(directory)
 })
 
@@ -148,7 +149,7 @@ test('upgrades a bus from the first schema and keeps its messages', (t) => {
     PRAGMA user_version = 1;`)
   old.close()
   for (let opened = 0; opened < 2; opened++) {
-    const bus = new Bus(directory)
+    const bus = new Bus(DataFolder.resolve(directory))
     assert.deepEqual(
       bus.history(5).map(({ body, needsReply, replyTo }) => [body, needsReply, replyTo]),
       [['old', false, null]],
@@ -246,7 +247,7 @@ test('forgetting is all or nothing, and a new session with the name inherits not
 
 test('closing a session records it as its last use', (t) => {
   const directory = temporaryDirectory(t)
-  const bus = new Bus(directory)
+  const bus = new Bus(DataFolder.resolve(directory))
   t.after(() => {
     bus.close()
   })

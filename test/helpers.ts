@@ -6,6 +6,7 @@ import { spawnSync } from 'node:child_process'
 import type { PassThrough } from 'node:stream'
 import { after, type TestContext } from 'node:test'
 import { Bus, type Session } from '../src/bus.ts'
+import { DataFolder } from '../src/private.ts'
 
 /** Windows does not delete open files, and a test closes its bus after its other cleanups. */
 const leftovers: string[] = []
@@ -83,7 +84,7 @@ export function session(fields: Partial<Session>): Session {
 
 /** A bus with sessions "a" and "b" online. */
 export function busWithTwoSessions(t: TestContext): Bus {
-  const bus = new Bus(temporaryDirectory(t))
+  const bus = new Bus(DataFolder.resolve(temporaryDirectory(t)))
   t.after(() => {
     bus.close()
   })
