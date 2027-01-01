@@ -23,11 +23,13 @@ import { type Account, accountEnvironment, pickAccount, requireTool } from './ac
 import { type Brief, briefPrompt, readAgyBrief, readBrief } from './brief.ts'
 import { type Bus, type Session, toName } from './bus.ts'
 import { UserError } from './errors.ts'
-import { BRIEF_FILE, BRIEFS_FOLDER, MOVED_LOG } from './files.ts'
+import { BRIEF_FILE, BRIEFS_FOLDER, MOVED_LOG, SETTINGS_FILE, SETTINGS_FOLDER } from './files.ts'
+import type { DataFolder } from './private.ts'
 import { isAlive, restartedSince } from './process.ts'
 import { identifyAgy } from './terminal.ts'
 import { agyArgs, ensureAgyShim } from './tools/agy.ts'
-import { claudeArgs } from './tools/claude.ts'
+import type { UserHooks } from './tools/claude-hooks.ts'
+import { claudeArgs, mergedSettings } from './tools/claude.ts'
 import type { LaunchOptions } from './tools/tool.ts'
 import { oneLine, plainWord, shellWord } from './text.ts'
 import { copyTranscript, openAgyTranscript, openTranscript } from './transcript.ts'
@@ -37,6 +39,8 @@ const ARGS = { claude: claudeArgs, agy: agyArgs }
 const TOOLS = { claude: 'Claude Code', agy: 'agy' }
 /** How every brief mthop writes begins, and how the cleanup knows one. */
 const BRIEF_HEADER = '# Brief of the '
+/** The same for the settings with merged hooks. */
+const SETTINGS_HEADER = '{"hooks":{'
 
 /** Who receives what a session of this account reads. Claude's settings files are not read. */
 export function providerOf({ tool }: Account): string {
@@ -56,7 +60,10 @@ const OTHER_ENDPOINTS = [
 /** Variables that make Claude Code use one credential whatever the account. */
 const SHARED_CREDENTIALS = ['ANTHROPIC_API_KEY', 'ANTHROPIC_AUTH_TOKEN', 'CLAUDE_CODE_OAUTH_TOKEN']
 
-type SharedOptions = Pick<LaunchOptions, 'dangerous' | 'prompt' | 'extraArgs'>
+export type SharedOptions = Pick<LaunchOptions, 'dangerous' | 'prompt' | 'extraArgs'> & {
+  /** Hooks of the user to add to mthop's, in Claude Code only. */
+  hooks?: UserHooks | undefined
+}
 
 export interface RunOptions extends SharedOptions {
   account: Account
@@ -216,12 +223,7 @@ export async function resumeFromBrief(
   if (!(await confirm(briefTitle(session, brief, previous, account)))) return undefined
 
   // The wait for the yes has no limit: what held when the folder was resolved may not hold now.
-  bus.folder.refuseLinks()
-  const briefs = join(bus.folder.path, BRIEFS_FOLDER)
-  mkdirSync(briefs, { recursive: true, mode: 0o700 })
-  removeLeftovers(briefs)
-  // Named after this launcher, to tell later whether it still runs, and unique to it.
-  const folder = mkdtempSync(join(briefs, `${process.pid}-`))
+  const folder = launcherFolder(bus.folder, BRIEFS_FOLDER, BRIEF_FILE, BRIEF_HEADER)
   const file = join(folder, BRIEF_FILE)
 
   const run = `mthop run ${shellWord(previous.name)}`
@@ -283,47 +285,60 @@ export async function resumeFromBrief(
 }
 
 /**
- * Removes the briefs of launchers that were killed before they could do it. `MTHOP_HOME` may point
+ * A new private folder for one file of this launcher, under `name` in the data folder. The caller
+ * removes it when the session has closed.
+ */
+function launcherFolder(data: DataFolder, name: string, file: string, header: string): string {
+  data.refuseLinks()
+  const parent = join(data.path, name)
+  mkdirSync(parent, { recursive: true, mode: 0o700 })
+  removeLeftovers(parent, file, header)
+  // Named after this launcher, to tell later whether it still runs, and unique to it.
+  return mkdtempSync(join(parent, `${process.pid}-`))
+}
+
+/**
+ * Removes the folders of launchers that were killed before they could do it. `MTHOP_HOME` may point
  * by mistake to a folder of the user, so only what looks exactly as mthop makes it is removed.
  */
-function removeLeftovers(briefs: string): void {
-  if (lstatSync(briefs).isSymbolicLink()) return
-  for (const entry of readdirSync(briefs)) {
+function removeLeftovers(parent: string, file: string, header: string): void {
+  if (lstatSync(parent).isSymbolicLink()) return
+  for (const entry of readdirSync(parent)) {
     // The launcher's pid, then the six characters `mkdtempSync` adds.
     const pid = Number(/^(\d+)-[A-Za-z0-9]{6}$/.exec(entry)?.[1])
     if (!(pid > 0)) continue
     try {
-      removeLeftover(join(briefs, entry), pid)
+      removeLeftover(join(parent, entry), pid, file, header)
     } catch {
-      // It stays: a leftover that cannot be read or removed must not stop the move.
+      // It stays: a leftover that cannot be read or removed must not stop the start.
     }
   }
 }
 
 /** Never recursive, so that anything mthop did not put there survives, with its folder. */
-function removeLeftover(folder: string, pid: number): void {
+function removeLeftover(folder: string, pid: number, own: string, header: string): void {
   const stats = lstatSync(folder)
   if (!stats.isDirectory() || (isAlive(pid) && !restartedSince(stats.mtimeMs))) return
   const held = readdirSync(folder)
-  if (held.some((name) => name !== BRIEF_FILE)) return
+  if (held.some((name) => name !== own)) return
   if (held.length > 0) {
-    const file = join(folder, BRIEF_FILE)
-    if (!lstatSync(file).isFile() || !startsAsBrief(file)) return
+    const file = join(folder, own)
+    if (!lstatSync(file).isFile() || !startsWith(file, header)) return
     unlinkSync(file)
   }
   rmdirSync(folder)
 }
 
 /** Reads no more than the header: a file of that name may be yours, and of any size. */
-function startsAsBrief(file: string): boolean {
-  const start = Buffer.alloc(Buffer.byteLength(BRIEF_HEADER))
+function startsWith(file: string, header: string): boolean {
+  const start = Buffer.alloc(Buffer.byteLength(header))
   const descriptor = openSync(file, 'r')
   try {
     readSync(descriptor, start)
   } finally {
     closeSync(descriptor)
   }
-  return start.toString() === BRIEF_HEADER
+  return start.toString() === header
 }
 
 async function briefOf(session: Session, previous: Account, accounts: Account[]): Promise<Brief> {
@@ -376,12 +391,35 @@ function claudeHome(account: Account): string {
   return account.home ?? join(homedir(), '.claude')
 }
 
+/**
+ * Runs a session until it closes. Merged hooks go in a private file, which lives as long as the
+ * session: arguments show in the process list.
+ */
 async function start(
   bus: Bus,
   session: Session,
   account: Account,
   options: SharedOptions,
   env: Record<string, string> = {},
+): Promise<Ended> {
+  const { hooks } = options
+  if (!hooks) return await launch(bus, session, account, options, env)
+  const folder = launcherFolder(bus.folder, SETTINGS_FOLDER, SETTINGS_FILE, SETTINGS_HEADER)
+  try {
+    const settingsFile = join(folder, SETTINGS_FILE)
+    writeFileSync(settingsFile, mergedSettings(hooks), { mode: 0o600, flag: 'wx' })
+    return await launch(bus, session, account, { ...options, settingsFile }, env)
+  } finally {
+    rmSync(folder, { recursive: true, force: true })
+  }
+}
+
+async function launch(
+  bus: Bus,
+  session: Session,
+  account: Account,
+  options: SharedOptions & Pick<LaunchOptions, 'settingsFile'>,
+  env: Record<string, string>,
 ): Promise<Ended> {
   const command = requireTool(account.tool)
   if (account.tool === 'agy') ensureAgyShim()

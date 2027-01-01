@@ -46,8 +46,9 @@ import {
   resume,
   resumeFromBrief,
   run,
+  type SharedOptions,
 } from './run.ts'
-import type { LaunchOptions } from './tools/tool.ts'
+import { readUserHooks, type UserHooks } from './tools/claude-hooks.ts'
 import { oneLine, plainWord, safeJson, visible } from './text.ts'
 import { runUpdate } from './update.ts'
 import { type Limit, readUsage, type UsageGroup } from './usage.ts'
@@ -97,7 +98,7 @@ Your mailbox, ${USER} (these are refused inside a session):
   mthop user reply <id> ${TEXT.padEnd(6)} [--json]      Answer a message sent to ${USER}
   mthop user inbox [--json] [--peek]         Show new messages and mark them read (--peek: do not)
   mthop user inbox --unanswered [--json]     Show questions you have not answered, read or not
-  mthop user inbox --read <ids> [--json]     Mark these as read, such as 3,4, and show no message
+  mthop user inbox --read <ids> [--json]     Mark these as read, such as "3,4", and show no message
 
 A <session> of "all" is every other open session. A ${TEXT === '-' ? 'text' : TEXT} of "-" is read from stdin.
 
@@ -107,6 +108,8 @@ Options for run:
   -n, --name <name>      Session name on the bus (default: <project>-<account>)
       --new              Start over under a name that has a conversation
       --dangerous        Skip the tool's permission prompts
+      --merge-settings <file>  Add the Claude Code hooks of this file to mthop's. They run
+                         commands as you, and mthop does not check them
 
 Options for resume:
       --session <name>   Name the session here, so that no word is taken as its name
@@ -116,6 +119,7 @@ Options for resume:
                          and starts a new conversation with a brief of the old one
       --all              Choose among the sessions of every folder
       --dangerous        Skip the tool's permission prompts
+      --merge-settings <file>  As for run. It is not saved: give it at every resume
 
 Options for forget:
       --older <days>     Every closed session whose last recorded use (start, finished turn or
@@ -247,6 +251,20 @@ function accounts() {
   return findAccounts(homedir(), process.env['PATH'] ?? '', readConfig(dataFolder()).accounts)
 }
 
+/** The hooks of `--merge-settings`, read before anything starts. */
+function userHooks(path: string | undefined): UserHooks | undefined {
+  return path === undefined ? undefined : readUserHooks(path)
+}
+
+/** Only Claude Code takes hooks, so they are not silently left out for another tool. */
+function requireHooksSupport(account: Account, hooks: UserHooks | undefined): void {
+  if (hooks && account.tool !== 'claude') {
+    throw new UserError(
+      `--merge-settings adds Claude Code hooks, which ${oneLine(account.name)} cannot run. Leave it out.`,
+    )
+  }
+}
+
 /** Splits off the arguments after `--`, which belong to the tool. */
 function splitArgs(args: string[]): [own: string[], extra: string[]] {
   const split = args.indexOf('--')
@@ -264,13 +282,17 @@ async function runCommand(args: string[]): Promise<number> {
       name: { type: 'string', short: 'n' },
       new: { type: 'boolean', default: false },
       dangerous: { type: 'boolean', default: false },
+      'merge-settings': { type: 'string' },
     },
   })
   const [account, ...prompt] = positionals
   if (!account) throw new UserError('Choose an account: mthop run <account>. See "mthop accounts".')
+  const hooks = userHooks(values['merge-settings'])
   const bus = openBus()
   const chosen = pickAccount(accounts(), account)
+  requireHooksSupport(chosen, hooks)
   const shared = {
+    hooks,
     dangerous: values.dangerous,
     prompt: prompt.join(' ') || undefined,
     extraArgs,
@@ -281,7 +303,7 @@ async function runCommand(args: string[]): Promise<number> {
     if (choice === 'cancel') return CANCELLED_EXIT_CODE
     if (choice === 'continue') {
       const ended = await resume(bus, values.name, accounts(), chosen.name, shared)
-      return await followHandoffs(bus, ended)
+      return await followHandoffs(bus, ended, hooks)
     }
     replace = choice === 'replace'
   }
@@ -293,7 +315,7 @@ async function runCommand(args: string[]): Promise<number> {
     name: values.name,
     replace,
   })
-  return await followHandoffs(bus, ended)
+  return await followHandoffs(bus, ended, hooks)
 }
 
 /**
@@ -352,6 +374,7 @@ async function resumeCommand(args: string[]): Promise<number> {
       dangerous: { type: 'boolean', default: false },
       session: { type: 'string' },
       prompt: { type: 'string' },
+      'merge-settings': { type: 'string' },
     },
   })
   const { session } = values
@@ -361,12 +384,16 @@ async function resumeCommand(args: string[]): Promise<number> {
   if (values.prompt !== undefined && words.length > 0) {
     throw new UserError('Give the prompt with --prompt or as words, not both.')
   }
+  const hooks = userHooks(values['merge-settings'])
   const bus = openBus()
   const name = given ?? (await chooseSession(bus, values.all))
   if (!name) return CANCELLED_EXIT_CODE
   const prompt = (values.prompt ?? words.join(' ')) || undefined
-  const options = { dangerous: values.dangerous, prompt, extraArgs }
+  const options = { dangerous: values.dangerous, prompt, extraArgs, hooks }
   const { on } = values
+  if (hooks) {
+    requireHooksSupport(pickAccount(accounts(), on ?? bus.session(name).account), hooks)
+  }
   let ended: Ended | undefined
   if (on !== undefined && needsBrief(bus, name, accounts(), on)) {
     // First, so that a session with nothing to move does not ask for a terminal.
@@ -376,19 +403,19 @@ async function resumeCommand(args: string[]): Promise<number> {
   } else {
     ended = await resume(bus, name, accounts(), on, options)
   }
-  return ended ? await followHandoffs(bus, ended) : CANCELLED_EXIT_CODE
+  return ended ? await followHandoffs(bus, ended, hooks) : CANCELLED_EXIT_CODE
 }
 
 /** Asks before a brief of a conversation leaves for another tool. Needs a terminal to ask in. */
 function briefQuestion(
   name: string,
   account: Account,
-  { dangerous, prompt, extraArgs }: Pick<LaunchOptions, 'dangerous' | 'prompt' | 'extraArgs'>,
+  { dangerous, prompt, extraArgs, hooks }: SharedOptions,
 ): (title: string[]) => Promise<boolean> {
   const terminal = openTerminal()
   if (!terminal) {
     // The prompt and the arguments may hold secrets, and errors end up in logs: they are not repeated.
-    const again = prompt || dangerous || extraArgs.length > 0
+    const again = prompt || dangerous || extraArgs.length > 0 || hooks
     const how = again ? ', with the same prompt and options added again' : ''
     throw new UserError(
       `A brief of "${name}" would go to ${providerOf(account)}, so it needs your yes. Run this in a terminal${how}: mthop resume ${plainWord(name)} --on ${plainWord(account.name)}`,
@@ -401,9 +428,14 @@ function briefQuestion(
 
 /**
  * Reopens a session that stopped at a limit where the user chooses, as often as that happens.
- * Like any resume, it starts without the earlier `--dangerous` and tool arguments.
+ * Like any resume, it starts without the earlier `--dangerous` and tool arguments. The hooks of
+ * `--merge-settings` stay, as they were read when the command started.
  */
-async function followHandoffs(bus: Bus, first: Ended): Promise<number> {
+async function followHandoffs(
+  bus: Bus,
+  first: Ended,
+  hooks: UserHooks | undefined,
+): Promise<number> {
   let ended = first
   while (!ended.killed) {
     const target = await offerHandoff(
@@ -413,7 +445,7 @@ async function followHandoffs(bus: Bus, first: Ended): Promise<number> {
       openTerminal,
     )
     if (!target) break
-    const options = { dangerous: false, prompt: undefined, extraArgs: [] }
+    const options = { dangerous: false, prompt: undefined, extraArgs: [], hooks }
     ended = await resume(bus, ended.name, accounts(), target, options)
   }
   return ended.exitCode
@@ -764,8 +796,8 @@ function renameCommand(args: string[]): void {
   const bus = openBus()
   const { account } = bus.session(from)
   const tool = accounts().find(({ name }) => name === account)?.tool
-  // Checked before it is repeated in the advice below.
-  assertValidName(to)
+  // Checked before it is repeated in the advice below, ignoring case as `bus.rename` does.
+  assertValidName(to, to.toLowerCase())
   // Its own title would rename it back. agy also makes up titles, so those are not followed.
   if (tool !== 'agy' && bus.isOnline(from)) {
     throw new UserError(
@@ -979,6 +1011,15 @@ function inboxCommand(args: string[]): void {
       read: { type: 'string' },
     },
   })
+  // Makes new again what this run took from the mailbox, once it has taken something.
+  let giveBack: () => void = () => undefined
+  // A reader that has gone, as in a pipe to a program that ended, gets no stack trace, and all the
+  // messages of this run are new again, also any it was given. No other run took them meanwhile.
+  process.stdout.once('error', () => {
+    giveBack()
+    process.stderr.write('mthop: the output could not be written.\n')
+    process.exitCode = 1
+  })
   if (values.read !== undefined) {
     if (values.peek || values.unanswered) {
       throw new UserError('--read does not combine with --peek or --unanswered.')
@@ -994,7 +1035,13 @@ function inboxCommand(args: string[]): void {
     return
   }
   const view = values.unanswered ? 'unanswered' : values.peek ? 'peek' : 'new'
-  const letters = openBus().inbox(view)
+  const bus = openBus()
+  const letters = bus.inbox(view)
+  if (view === 'new') {
+    giveBack = () => {
+      bus.markUnread(letters.map(({ id }) => id))
+    }
+  }
   if (values.json) {
     const list = letters.map(({ id, sender, body, sentAt, needsReply, replyBy, replyTo }) => ({
       id,

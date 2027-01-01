@@ -106,11 +106,37 @@ be combined with a prompt in words. The tool itself still interprets it: a leadi
 command there. Without `--prompt`, the words that are not options are the prompt (after the session
 name, unless `--session` gave it).
 
+`run` has no `--prompt`, so a program must not pass it text from others as plain words: words that
+look like options are read as options, also after `--`, where they go to the tool.
+
 `claude-work` can be written `work`. Anything after `--` goes to the tool:
 `mthop run claude -- --model opus`. `mthop --help` has every option.
 
 Sessions started without mthop are not on the bus. More about resuming, moving and limits:
 [Accounts and sessions](docs/accounts.md).
+
+### Your own hooks
+
+To add [Claude Code hooks](https://code.claude.com/docs/en/hooks) to a session that mthop starts:
+
+```sh
+mthop run work -n api --merge-settings ~/hooks.json
+```
+
+```json
+{ "hooks": { "Stop": [{ "hooks": [{ "type": "command", "command": "say done" }] }] } }
+```
+
+The file may hold only `hooks`. Yours are added to mthop's, never instead of them, and they run
+commands as your user: **use only a file you trust, mthop does not check what they do.** `run` and
+`resume` take it, for Claude Code only. It is read once, kept through a handoff to another account,
+and not saved: give it again at the next `resume`. Keep the file where no agent can write.
+
+mthop refuses a file of the wrong shape, since a bad value can leave an unattended session stopped at
+a warning, with no hook running. It does not check event names: Claude Code asks at the start when it
+does not know one (before 2.1.101, it ignored the whole file, mthop's hooks included).
+
+After `/bg`, the session leaves the bus and the merged file is removed: do not count on your hooks there.
 
 ### Live monitor
 
@@ -154,7 +180,7 @@ outside a session:
 mthop user inbox                       # new messages, marked as read
 mthop user inbox --peek                # the same, marking nothing
 mthop user inbox --unanswered          # questions you have not answered, also those already read
-mthop user inbox --read 12,13          # mark these as read, showing nothing
+mthop user inbox --read "12,13"        # mark these as read, showing nothing
 mthop user reply 12 "the second one"
 mthop user ask api "is the build done?"
 mthop user send api -                  # the text from stdin

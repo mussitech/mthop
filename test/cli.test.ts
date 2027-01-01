@@ -6,6 +6,7 @@ import {
   copyFileSync,
   existsSync,
   mkdirSync,
+  readdirSync,
   readFileSync,
   realpathSync,
   rmSync,
@@ -19,6 +20,7 @@ import { test, type TestContext } from 'node:test'
 import { setTimeout as sleep } from 'node:timers/promises'
 import { fileURLToPath } from 'node:url'
 import { Bus, MAX_PENDING, type Session } from '../src/bus.ts'
+import { fields } from '../src/config.ts'
 import { DataFolder } from '../src/private.ts'
 import { ensureAgyShim } from '../src/tools/agy.ts'
 import { agyConversation, asked, session, temporaryDirectory } from './helpers.ts'
@@ -224,6 +226,115 @@ test('resume continues the conversation on another account and leaves the origin
   assert.equal(readFileSync(join(copy, 'abc', 'result.txt'), 'utf8'), 'extra')
   assert.equal(readFileSync(join(home, '.claude/projects/slug/abc.jsonl'), 'utf8'), 'history')
   assert.match(cli('peers').stdout, /api +offline +claude-work/)
+})
+
+/** Reports the settings it was started with, and saves a conversation that stops at no limit. */
+const SETTINGS_REPORT = `const fs = require('node:fs')
+const args = process.argv.slice(2), value = args[args.indexOf('--settings') + 1]
+const isFile = !value.startsWith('{')
+console.log(JSON.stringify({
+  file: isFile ? value : null,
+  mode: isFile ? fs.statSync(value).mode & 0o777 : null,
+  settings: JSON.parse(isFile ? fs.readFileSync(value, 'utf8') : value),
+}))`
+
+const ADDED = { hooks: [{ type: 'command', command: 'true' }] }
+
+test('--merge-settings adds hooks to those of mthop, in a private file', posix, (t) => {
+  const { cli, project, home } = machine(t, SETTINGS_REPORT)
+  const file = join(home, 'hooks.json')
+  writeFileSync(file, JSON.stringify({ hooks: { Stop: [ADDED], PreToolUse: [ADDED] } }))
+  const report = (...args: string[]) => {
+    const { stdout, stderr } = cli(...args)
+    assert.ok(stdout, stderr)
+    const read = fields(JSON.parse(stdout))
+    const hooks = Object.fromEntries(fields(fields(read.get('settings')).get('hooks')))
+    return { file: read.get('file'), mode: read.get('mode'), hooks }
+  }
+
+  const plain = report('run', 'claude', '-p', project, '-n', 'plain')
+  assert.equal(plain.file, null)
+  const merged = report('run', 'claude', '-p', project, '-n', 'api', '--merge-settings', file)
+  const own = plain.hooks
+  const stop: unknown = own['Stop']
+  assert.ok(Array.isArray(stop))
+  const ownStop: unknown[] = stop
+  assert.deepEqual(merged.hooks, { ...own, Stop: [...ownStop, ADDED], PreToolUse: [ADDED] })
+  assert.equal(merged.mode, 0o600)
+  assert.ok(typeof merged.file === 'string')
+  assert.equal(existsSync(merged.file), false)
+  const failed = cli('run', 'claude', '--merge-settings', file, '--', '--settings=x')
+  assert.notEqual(failed.status, 0)
+  assert.deepEqual(readdirSync(join(home, 'bus', 'settings')), [])
+
+  assert.notEqual(cli('run', 'agy', '--merge-settings', file).status, 0)
+  writeFileSync(file, JSON.stringify({ hooks: { Stop: ownStop } }))
+  assert.notEqual(cli('run', 'claude', '--merge-settings', file).status, 0)
+  writeFileSync(file, JSON.stringify({ hooks: {}, disableAllHooks: true, secret: 'hidden' }))
+  const refused = cli('run', 'claude', '--merge-settings', file)
+  assert.match(refused.stderr, /only "hooks" can be merged, not "disableAllHooks"\.\n$/)
+  assert.doesNotMatch(refused.stderr, /hidden/)
+})
+
+test('a handoff to another account keeps the merged hooks', posix, async (t) => {
+  // It stops at a limit on the first account, and reports the settings it got on the other.
+  const { env, project, home } = machine(
+    t,
+    `if (process.env.CLAUDE_CONFIG_DIR) { ${SETTINGS_REPORT} } else {
+      const { spawnSync } = require('node:child_process'), fs = require('node:fs')
+      const file = process.env.HOME + '/.claude/projects/slug/abc.jsonl'
+      fs.mkdirSync(process.env.HOME + '/.claude/projects/slug', { recursive: true })
+      fs.writeFileSync(file, 'history')
+      const stopped = JSON.stringify({ hook_event_name: 'StopFailure' })
+      spawnSync(process.execPath, [${JSON.stringify(CLI)}, 'hook'], {
+        input: JSON.stringify({ hook_event_name: 'SessionStart', session_id: 'abc', transcript_path: file }),
+        env: { ...process.env, MTHOP_COPIED_CONVERSATION: 'abc' },
+      })
+      spawnSync(process.execPath, [${JSON.stringify(CLI)}, 'hook'], { input: stopped })
+    }`,
+  )
+  const file = join(home, 'hooks.json')
+  writeFileSync(file, JSON.stringify({ hooks: { PreToolUse: [ADDED] } }))
+  const cli = (...args: string[]) =>
+    spawnSync(process.execPath, [CLI, ...args], { env, encoding: 'utf8' })
+  assert.equal(cli('handoff', 'claude', 'work').status, 0)
+
+  // The offer needs a terminal: this says there is one, and answers with its first row.
+  const terminal = `data:text/javascript,${encodeURIComponent(`
+    import { PassThrough } from 'node:stream'
+    const input = new PassThrough()
+    Object.assign(input, { isTTY: true, setRawMode() {} })
+    Object.defineProperty(process, 'stdin', { value: input })
+    process.stdout.isTTY = true
+    setInterval(() => input.write('\\r'), 200).unref()
+  `)}`
+  const child = spawn(
+    process.execPath,
+    ['--import', terminal, CLI, 'run', 'claude', '-p', project, '--merge-settings', file],
+    { env },
+  )
+  t.after(() => child.kill())
+  const output = text(child.stdout)
+  await once(child, 'exit')
+  assert.match(
+    await output,
+    /"PreToolUse":\[\{"hooks":\[\{"type":"command","command":"true"\}\]\}\]/,
+  )
+})
+
+test('an inbox whose output is closed leaves the messages unread', async (t) => {
+  const stand = machine(t, '')
+  const { env, cli } = stand
+  closedSession(stand, { name: 'a', pid: process.pid })
+  spawnSync(process.execPath, [CLI, 'send', '@user', 'keep me'], {
+    env: { ...env, MTHOP_SESSION: 'a' },
+  })
+  const child = spawn(process.execPath, [CLI, 'user', 'inbox'], { env })
+  child.stdout.destroy()
+  const errors = text(child.stderr)
+  await once(child, 'exit')
+  assert.doesNotMatch(await errors, /\n\s+at /)
+  assert.match(cli('user', 'inbox').stdout, /keep me/)
 })
 
 /** Puts a closed session on the bus without starting its tool, which Windows could not do here. */

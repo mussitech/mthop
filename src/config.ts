@@ -57,12 +57,17 @@ function parseRecord<T>(
   return record
 }
 
-function isString(value: unknown): value is string {
+export function isString(value: unknown): value is string {
   return typeof value === 'string'
 }
 
-function isStringList(value: unknown): value is string[] {
+export function isStringList(value: unknown): value is string[] {
   return Array.isArray(value) && value.every(isString)
+}
+
+/** The fields of a parsed JSON object, and none for any other value. */
+export function fields(value: unknown): Map<string, unknown> {
+  return new Map<string, unknown>(typeof value === 'object' && value ? Object.entries(value) : [])
 }
 
 export function writeConfig(folder: DataFolder, config: Config): void {

@@ -17,7 +17,7 @@ mthop reply 5 - <<'EOF'
 the text
 EOF`
 
-const QUOTED_TEXT = `Keep the single quotes, so that the shell leaves the text alone. If the text has a single quote or several lines, write - instead of it and pass it with a quoted heredoc (<<'EOF').`
+const QUOTED_TEXT = `Keep the single quotes, so that the shell leaves the text alone. If the text has a single quote or several lines, write - instead of it and pass it with a quoted heredoc (<<'EOF'). If a line of the text is exactly EOF, use another word in both places.`
 
 /** What an agent needs to know to use the bus. */
 export function introduction(name: string): string {
