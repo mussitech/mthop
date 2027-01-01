@@ -27,13 +27,18 @@ const STOP_SIGNALS = ['SIGTERM', 'SIGHUP'] as const
 const ARGS = { claude: claudeArgs, agy: agyArgs }
 const TOOLS = { claude: 'Claude Code', agy: 'agy' }
 
-/** Who receives what a session of this account reads. */
+/** Who receives what a session of this account reads. Claude's settings files are not read. */
 export function providerOf({ tool }: Account): string {
-  return tool === 'claude' ? 'Anthropic' : "agy's provider"
+  return tool === 'claude' ? 'Anthropic, or the endpoint your settings name' : "agy's provider"
 }
 
 /** Variables that make Claude Code send what it reads somewhere else than to Anthropic. */
-const OTHER_ENDPOINTS = ['ANTHROPIC_BASE_URL', 'CLAUDE_CODE_USE_BEDROCK', 'CLAUDE_CODE_USE_VERTEX']
+const OTHER_ENDPOINTS = [
+  'ANTHROPIC_BASE_URL',
+  'CLAUDE_CODE_USE_BEDROCK',
+  'CLAUDE_CODE_USE_VERTEX',
+  'CLAUDE_CODE_USE_FOUNDRY',
+]
 
 /** Variables that make Claude Code use one credential whatever the account. */
 const SHARED_CREDENTIALS = ['ANTHROPIC_API_KEY', 'ANTHROPIC_AUTH_TOKEN', 'CLAUDE_CODE_OAUTH_TOKEN']
@@ -255,7 +260,7 @@ function briefTitle(
   const elsewhere =
     account.tool === 'claude' ? OTHER_ENDPOINTS.filter((variable) => process.env[variable]) : []
   return [
-    `${account.name} cannot open "${name}". It can start a new conversation with a brief.`,
+    `${oneLine(account.name)} cannot open "${name}". It can start a new conversation with a brief.`,
     `The brief goes to: ${providerOf(account)}`,
     ...elsewhere.map((variable) => `A custom endpoint may receive it: ${variable} is set.`),
     `Conversation: ${oneLine(conversation ?? '')}`,

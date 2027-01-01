@@ -259,10 +259,15 @@ function agySaid(entry: Map<string, unknown>): AgyItem | null | undefined {
     return isSilent(entry) ? null : undefined
   }
   if (typeof content !== 'string') return
-  if (kind === SUMMARIZED) return { from: 'Summary', text: visible(content).trim() }
-  if (kind === ANSWERED) {
+  if (kind === SUMMARIZED) {
+    // A blank one would replace the earlier summary with nothing.
     const text = visible(content).trim()
-    return text && entry.get('status') !== 'ERROR' ? { from: 'Assistant', text } : null
+    return text ? { from: 'Summary', text } : undefined
+  }
+  if (kind === ANSWERED) {
+    // Also of a response that failed or was cancelled: what the agent wrote stays.
+    const text = visible(content).trim()
+    return text ? { from: 'Assistant', text } : null
   }
   const request = /^<USER_REQUEST>([\s\S]*)<\/USER_REQUEST>/.exec(content)?.[1]
   if (request === undefined || !isImages(entry.get('media'))) return

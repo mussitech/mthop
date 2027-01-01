@@ -66,13 +66,17 @@ function openChecked(file: string, isExpected: () => boolean): number | undefine
   } catch {
     return undefined
   }
-  const opened = fstatSync(descriptor, { bigint: true })
-  if (opened.isFile() && isExpected()) {
-    const named = lstatSync(file, { bigint: true, throwIfNoEntry: false })
-    if (named?.dev === opened.dev && named.ino === opened.ino) return descriptor
+  let accepted = false
+  try {
+    const opened = fstatSync(descriptor, { bigint: true })
+    if (opened.isFile() && isExpected()) {
+      const named = lstatSync(file, { bigint: true, throwIfNoEntry: false })
+      accepted = named?.dev === opened.dev && named.ino === opened.ino
+    }
+  } finally {
+    if (!accepted) closeSync(descriptor)
   }
-  closeSync(descriptor)
-  return undefined
+  return accepted ? descriptor : undefined
 }
 
 /** Opens a saved conversation of one of these config directories, for reading. */

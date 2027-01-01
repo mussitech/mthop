@@ -14,19 +14,18 @@ export function shellQuote(value: string): string {
 
 const UNPRINTABLE = new RegExp(`[\\n\\t\\u2028\\u2029]|${HIDDEN.source}`, 'gu')
 
+/** Also what would end the quotes, escape the next character or expand a history entry. */
+const ESCAPED = new RegExp(`['\\\\!]|${UNPRINTABLE.source}`, 'gu')
+
 /**
  * One argument of a command that is shown to be copied. Characters that could act on a terminal are
- * written as their bytes, in the `$'...'` form of bash and zsh.
+ * written as their bytes, in the `$'...'` form of bash and zsh, and so are quotes, `\` and `!`.
  */
 export function shellWord(value: string): string {
   if (value.search(UNPRINTABLE) === -1) return shellQuote(value)
-  const escaped = value
-    .replace(/[\\']/g, '\\$&')
-    .replace(UNPRINTABLE, (character) =>
-      [...Buffer.from(character)]
-        .map((byte) => `\\x${byte.toString(16).padStart(2, '0')}`)
-        .join(''),
-    )
+  const escaped = value.replace(ESCAPED, (character) =>
+    [...Buffer.from(character)].map((byte) => `\\x${byte.toString(16).padStart(2, '0')}`).join(''),
+  )
   return `$'${escaped}'`
 }
 

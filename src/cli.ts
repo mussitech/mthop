@@ -20,7 +20,7 @@ import { pick } from './picker.ts'
 import { render } from './prompts.ts'
 import { type Ended, needsBrief, providerOf, resume, resumeFromBrief, run } from './run.ts'
 import type { LaunchOptions } from './tools/tool.ts'
-import { oneLine, plainWord, shellWord } from './text.ts'
+import { oneLine, plainWord } from './text.ts'
 import { runUpdate } from './update.ts'
 import { type Limit, readUsage } from './usage.ts'
 
@@ -307,21 +307,15 @@ function briefQuestion(
 ): (title: string[]) => Promise<boolean> {
   const terminal = openTerminal()
   if (!terminal) {
-    const command = [
-      'mthop resume',
-      plainWord(name),
-      ...(prompt ? [shellWord(prompt)] : []),
-      '--on',
-      plainWord(account.name),
-      ...(dangerous ? ['--dangerous'] : []),
-      ...(extraArgs.length > 0 ? ['--', ...extraArgs.map(plainWord)] : []),
-    ].join(' ')
+    // The prompt and the arguments may hold secrets, and errors end up in logs: they are not repeated.
+    const again = prompt || dangerous || extraArgs.length > 0
+    const how = again ? ', with the same prompt and options added again' : ''
     throw new UserError(
-      `A brief of "${name}" would go to ${providerOf(account)}, so it needs your yes. Run this in a terminal: ${command}`,
+      `A brief of "${name}" would go to ${providerOf(account)}, so it needs your yes. Run this in a terminal${how}: mthop resume ${plainWord(name)} --on ${plainWord(account.name)}`,
     )
   }
   // Cancel comes first, so that a reflexive Enter sends nothing.
-  const rows = ['Cancel', `Start ${account.name} with the brief`]
+  const rows = ['Cancel', `Start ${oneLine(account.name)} with the brief`]
   return async (title) => (await pick(terminal.input, terminal.output, title, rows)) === 1
 }
 

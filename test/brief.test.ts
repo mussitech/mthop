@@ -124,12 +124,27 @@ test('an agy brief is refused rather than made from less than was said', async (
     step(1, 'USER_MESSAGE', 'new kind', { source: 'USER_EXPLICIT' }),
     step(1, 'USER_INPUT', '<USER_REQUEST>x</USER_REQUEST>', { source: 'USER_IMPLICIT' }),
     step(1, 'PLANNER_RESPONSE', undefined),
+    step(1, 'CHECKPOINT', ' \n'),
   ]) {
     await assert.rejects(read([asked(0, 'the request'), unknown]), /Line 2 .* not in a format/)
   }
+  const failed = step(1, 'PLANNER_RESPONSE', 'said before failing', { status: 'ERROR' })
+  assert.match((await read([asked(0, 'the request'), failed]))?.text ?? '', /said before failing$/)
   const onlyMthop = [asked(0, `${introduction('api')}\nDo not poll it or wait for it.\n\n`)]
   assert.equal(await read(onlyMthop), undefined)
 })
+
+/** What the stand-in for Claude Code noted. */
+function reportOf(json: string) {
+  const parsed: unknown = JSON.parse(json)
+  assert.ok(typeof parsed === 'object' && parsed !== null)
+  assert.ok('args' in parsed && Array.isArray(parsed.args))
+  assert.ok('file' in parsed && typeof parsed.file === 'string')
+  assert.ok('home' in parsed && typeof parsed.home === 'string')
+  assert.ok('brief' in parsed && typeof parsed.brief === 'string')
+  const { file, home, brief } = parsed
+  return { args: parsed.args.map(String), file, home, brief }
+}
 
 test('a move from agy starts Claude only on yes, and says how to go back', async (t) => {
   const home = temporaryDirectory(t)
@@ -176,16 +191,11 @@ test('a move from agy starts Claude only on yes, and says how to go back', async
   assert.equal(existsSync(join(home, 'bus', 'briefs')), false)
   assert.match(
     questions[0] ?? '',
-    /goes to: Anthropic\n[\s\S]*old-id\nLast from you: the request\n[\s\S]*secrets included/,
+    /goes to: Anthropic, or the endpoint your settings name\n[\s\S]*old-id\nLast from you: the request\n[\s\S]*secrets included/,
   )
 
   assert.equal((await move(true))?.name, 'api')
-  const report = JSON.parse(readFileSync(seen, 'utf8')) as {
-    args: string[]
-    file: string
-    home: string
-    brief: string
-  }
+  const report = reportOf(readFileSync(seen, 'utf8'))
   assert.equal(report.home, join(home, '.claude-a'))
   assert.match(report.brief, /### User\n\n> the request/)
   const folder = dirname(report.file)

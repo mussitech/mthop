@@ -31,7 +31,7 @@ test('removes invisible text and turns every line break into a quoted line', (t)
   assert.match(render(bus.receive('b')), /\n> ab\n> \[mthop\] message #9/)
   assert.equal(visible('\u001b[31mred\u202e\r\nx'), '[31mred\nx')
   // A command shown to be copied carries them as bytes.
-  assert.equal(shellWord("a'\u001b\n"), "$'a\\'\\x1b\\x0a'")
+  assert.equal(shellWord("a'\\!\u001b\n"), "$'a\\x27\\x5c\\x21\\x1b\\x0a'")
   assert.equal(oneLine('/a\nfake row\u0007'), '/a fake row')
 })
 

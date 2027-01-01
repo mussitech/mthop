@@ -85,9 +85,11 @@ mthop resume api --on work      # an agy session, in Claude Code
 Neither tool can open the other's conversation, so mthop starts a **new** one under the same name,
 with the same project and pending messages, and tells it to read a brief of the old one. mthop asks
 first, in a terminal, because the brief goes to the provider of the chosen account: Anthropic for a
-Claude account, or a custom endpoint when `ANTHROPIC_BASE_URL`, `CLAUDE_CODE_USE_BEDROCK` or
-`CLAUDE_CODE_USE_VERTEX` is set. The question shows the conversation and the start of your last
-message, and starts on "Cancel".
+Claude account, or the endpoint that your setup names. The question says so when
+`ANTHROPIC_BASE_URL`, `CLAUDE_CODE_USE_BEDROCK`, `CLAUDE_CODE_USE_VERTEX` or
+`CLAUDE_CODE_USE_FOUNDRY` is set in your shell. Claude Code's settings files are not checked, so an
+endpoint defined there receives the brief without being named. The question shows the conversation
+and the start of your last message, and starts on "Cancel".
 
 - The brief is made on your machine, with no model call, so it works when the account is at its limit:
   the last compaction summary, if any, and what you and the agent wrote after it. Over about 60,000
