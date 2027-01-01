@@ -115,18 +115,19 @@ name, unless `--session` gave it).
 
 What `mthop resume <name> --on <account>` does:
 
-| Case                                                                                                                                               | Result                                                                                                                       |
-| -------------------------------------------------------------------------------------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------- |
-| Account of the same tool                                                                                                                           | mthop continues without asking, and the account receives the conversation. After a change of account, Claude Code asks first |
-| Account of the other tool                                                                                                                          | Asks in the terminal before a [brief](docs/accounts.md#between-claude-code-and-agy) is sent, and refuses without a terminal  |
-| Unknown session or account, session open or with no saved conversation, project folder or tool missing, conversation that cannot be copied or read | Refused                                                                                                                      |
-| Run inside a session                                                                                                                               | Refused                                                                                                                      |
+| Case                                                                                                                                                                                                    | Result                                                                                                                       |
+| ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------- |
+| Account of the same tool                                                                                                                                                                                | mthop continues without asking, and the account receives the conversation. After a change of account, Claude Code asks first |
+| Account of the other tool                                                                                                                                                                               | Asks in the terminal before a [brief](docs/accounts.md#between-claude-code-and-agy) is sent, and refuses without a terminal  |
+| Unknown session or account, session open or with no saved conversation, project folder or tool of the chosen account missing, conversation that cannot be copied to another account or read for a brief | Refused                                                                                                                      |
+| Run inside a session                                                                                                                                                                                    | Refused                                                                                                                      |
 
 It exits with 130 when you cancel, and with 1 when it refuses, with the reason on stderr. Otherwise
 the exit code is the tool's, which can also be 1 or 130. To check before it, read `resumable` in
 `mthop peers --json`: it covers the saved conversation, closed state, own account, tool and project
 folder of the session, not the account given to `--on` or whether the conversation can be copied or
-read.
+read. Its tool check is for the tool of the session's own account, so it can be `false` while the move
+to the other tool still works.
 
 `run` has no `--prompt`, so a program must not pass it text from others as plain words: words that
 look like options are read as options, also after `--`, where they go to the tool.
@@ -202,7 +203,8 @@ mthop close 12 13                      # stop waiting, all of them or none
 
 A session sees and closes only what it asked. In a terminal outside a session you see and close all,
 and each session that asked is told. No reminder follows, and a late reply still arrives. Closing
-does not withdraw the question: the other session still gets it and may act on it.
+does not withdraw the question: the other session still gets it and may act on it. An overdue question
+stays an alert in `mthop monitor` until it is answered or closed.
 
 For programs, `asks --json` prints an array of `id`, `sender`, `recipient`, `body`, `sent_at`,
 `reply_by` and `delivered_at` (null while not delivered). `close --json` takes many ids in one call

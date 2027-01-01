@@ -592,7 +592,7 @@ export class Bus {
       this.#db
         .prepare('UPDATE sessions SET limit_text = ? WHERE name = ?')
         .run(oneLine(limit).slice(0, 200), name)
-      // Any notice counts here, because each question gets only one.
+      // Any notice counts here: each question gets only one notice that its reply is late.
       const waiting = this.#db.prepare(
         `SELECT id, sender FROM messages AS question WHERE recipient = ? AND reply_by IS NOT NULL
          AND NOT EXISTS (SELECT 1 FROM messages WHERE reply_to = question.id)`,
@@ -714,7 +714,7 @@ export class Bus {
 
   /** Tells `name`, once per question, that an answer it asked for is late. */
   remind(name: string): void {
-    // Any notice counts here, because each question gets only one.
+    // Any notice counts here: each question gets only one notice that its reply is late.
     const overdue = this.#db.prepare(
       `SELECT id, recipient FROM messages AS question WHERE sender = ? AND reply_by < ?
        AND NOT EXISTS (SELECT 1 FROM messages WHERE reply_to = question.id)`,
