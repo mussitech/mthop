@@ -14,7 +14,16 @@ import {
   pickAccount,
   requireTool,
 } from './accounts.ts'
-import { assertValidName, Bus, EVERYONE, type Message, TERMINAL, toName } from './bus.ts'
+import {
+  assertValidName,
+  Bus,
+  EVERYONE,
+  type Letter,
+  type Message,
+  TERMINAL,
+  toName,
+  USER,
+} from './bus.ts'
 import { readConfig, writeConfig } from './config.ts'
 import { ring } from './doorbell.ts'
 import { UserError } from './errors.ts'
@@ -79,6 +88,13 @@ Messages:
   mthop listen                   Wait for messages (for agents)
   mthop log [-l <count>] [--json]  Show recent messages (default: 20)
 
+Your mailbox, ${USER} (these are refused inside a session):
+  mthop user send <session> <text> [--json]  Send as ${USER}
+  mthop user ask <session> <text> [--json] [--within <minutes>]  Ask as ${USER}
+  mthop user reply <id> <text> [--json]      Answer a message sent to ${USER}
+  mthop user inbox [--json] [--peek]         Show new messages and mark them read (--peek: do not)
+  mthop user inbox --unanswered [--json]     Show questions you have not answered, read or not
+
 A <session> of "all" is every other open session. A <text> of "-" is read from stdin.
 
 Options for run:
@@ -123,7 +139,17 @@ Options for monitor:
 
 const HOOK_WAKE_EXIT_CODE = 2
 const CANCELLED_EXIT_CODE = 130
-const USER_COMMANDS = ['run', 'resume', 'add', 'login', 'handoff', 'rename', 'forget', 'update']
+const USER_COMMANDS = [
+  'run',
+  'resume',
+  'add',
+  'login',
+  'handoff',
+  'rename',
+  'forget',
+  'update',
+  'user',
+]
 
 function print(line: string): void {
   process.stdout.write(`${line}\n`)
@@ -804,6 +830,10 @@ async function addressAndText(positionals: string[], usage: string): Promise<[st
 }
 
 function report(bus: Bus, { id, recipient }: Message, address = recipient): void {
+  if (recipient === USER) {
+    print(`Sent #${id} to ${USER} (kept until your user reads it).`)
+    return
+  }
   const note = !bus.isOnline(recipient)
     ? ' (offline: kept for its next session)'
     : bus.session(recipient).limit === null
@@ -861,26 +891,107 @@ async function askCommand(args: string[]): Promise<number> {
     allowPositionals: true,
     options: { within: { type: 'string', default: '15' } },
   })
-  const minutes = Number(values.within)
-  if (!(minutes > 0)) throw new UserError('--within takes a number of minutes.')
+  const within = withinMs(values.within)
   const [recipient, body] = await addressAndText(positionals, 'mthop ask <name> <text>')
   const bus = openBus()
   const sender = ownSession(bus)
   return await deliver(bus, sender, recipient, (name) =>
-    bus.ask(sender, name, body, minutes * 60_000),
+    bus.ask(sender, name, body, within),
   )
+}
+
+function withinMs(minutes: string): number {
+  if (!(Number(minutes) > 0)) throw new UserError('--within takes a number of minutes.')
+  return Number(minutes) * 60_000
+}
+
+function messageId(reference: string): number {
+  const id = Number(reference.replace(/^#/, ''))
+  if (!Number.isSafeInteger(id)) throw new UserError(`"${reference}" is not a message id.`)
+  return id
 }
 
 async function replyCommand(args: string[]): Promise<void> {
   const { positionals } = parseArgs({ args, allowPositionals: true })
   const [reference, body] = await addressAndText(positionals, 'mthop reply <id> <text>')
-  const id = Number(reference.replace(/^#/, ''))
-  if (!Number.isSafeInteger(id)) throw new UserError(`"${reference}" is not a message id.`)
+  const id = messageId(reference)
   const bus = openBus()
   const sender = ownSession(bus)
   const message = bus.reply(sender, id, body)
   report(bus, message)
   await ring(bus, message.recipient)
+}
+
+/** What the user does as `@user`. With `--json`, only the id of the one message is printed. */
+async function userCommand([action, ...args]: string[]): Promise<number> {
+  if (action === 'inbox') {
+    inboxCommand(args)
+    return 0
+  }
+  if (action !== 'send' && action !== 'ask' && action !== 'reply') {
+    throw new UserError('Usage: mthop user send|ask|reply|inbox. See "mthop --help".')
+  }
+  const { values, positionals } = parseArgs({
+    args,
+    allowPositionals: true,
+    options: { json: { type: 'boolean', default: false }, within: { type: 'string' } },
+  })
+  if (values.within !== undefined && action !== 'ask') {
+    throw new UserError('--within is only for "mthop user ask".')
+  }
+  const within = withinMs(values.within ?? '15')
+  const target = action === 'reply' ? '<id>' : '<name>'
+  const [address, body] = await addressAndText(positionals, `mthop user ${action} ${target} <text>`)
+  const bus = openBus()
+  const post = (name: string) => {
+    if (action === 'reply') return bus.reply(USER, messageId(name), body)
+    return action === 'ask' ? bus.ask(USER, name, body, within) : bus.send(USER, name, body)
+  }
+  if (action !== 'reply' && address === EVERYONE) {
+    if (values.json) throw new UserError('--json takes one session, not "all".')
+    return await deliver(bus, USER, address, post)
+  }
+  const message = post(address)
+  if (values.json) print(safeJson({ id: message.id }))
+  else report(bus, message, action === 'reply' ? message.recipient : address)
+  await ring(bus, message.recipient)
+  return 0
+}
+
+function inboxCommand(args: string[]): void {
+  const { values } = parseArgs({
+    args,
+    options: {
+      json: { type: 'boolean', default: false },
+      peek: { type: 'boolean', default: false },
+      unanswered: { type: 'boolean', default: false },
+    },
+  })
+  const view = values.unanswered ? 'unanswered' : values.peek ? 'peek' : 'new'
+  const letters = openBus().inbox(view)
+  if (values.json) {
+    const list = letters.map(({ id, sender, body, sentAt, needsReply, replyBy, replyTo }) => ({
+      id,
+      sender,
+      body,
+      sent_at: sentAt,
+      needs_reply: needsReply,
+      reply_by: replyBy,
+      reply_to: replyTo,
+    }))
+    print(safeJson(list))
+  } else if (letters.length === 0) {
+    print(view === 'unanswered' ? 'No unanswered questions.' : 'No new messages.')
+  } else {
+    for (const letter of letters) print(letterText(letter))
+  }
+}
+
+function letterText({ id, sender, body, sentAt, needsReply, replyTo }: Letter): string {
+  const time = new Date(sentAt).toLocaleString()
+  const about = replyTo === null ? '' : ` (about #${replyTo})`
+  const asks = needsReply ? `\nAnswer: mthop user reply ${id} '<text>'` : ''
+  return `#${id} ${time} from ${oneLine(sender)}${about}\n  ${visible(body).replaceAll('\n', '\n  ')}${asks}`
 }
 
 function logCommand(args: string[]): void {
@@ -1034,6 +1145,8 @@ async function main([command, ...args]: string[]): Promise<number> {
     case 'reply':
       await replyCommand(args)
       return 0
+    case 'user':
+      return await userCommand(args)
     case 'log':
       logCommand(args)
       return 0
@@ -1071,6 +1184,8 @@ try {
   process.exitCode = await main(process.argv.slice(2))
 } catch (error) {
   if (!isUsageError(error)) throw error
-  process.stderr.write(`mthop: ${visible(error.message)}\n`)
+  // Programs that send as the user read the refusal as one line.
+  const why = process.argv[2] === 'user' ? oneLine(error.message) : visible(error.message)
+  process.stderr.write(`mthop: ${why}\n`)
   process.exitCode = 1
 }

@@ -39,6 +39,20 @@ message body cannot imitate a header.
 - **Exported credentials win over the profile.** With `ANTHROPIC_API_KEY` or a similar variable set,
   Claude Code may use it for every account. mthop warns you.
 
+## The user's mailbox
+
+`@user` is a name on the bus for you: `mthop user send|ask|reply|inbox` write and read it from a
+terminal or an app. **It does not prove that you wrote anything.** Any process running as you can run
+these commands or write to the bus. They refuse to run inside a session, which stops only an agent
+that may run nothing but mthop: one that may run any command can unset the variable that tells it
+apart. So agents are told that a message from `@user` is not verified and gives no permission, and
+destructive, secret or public actions still need your answer in the tool's own prompt. Never add an
+allow rule for `mthop user`.
+
+Any session can write to `@user`, and read nothing of it through `mthop user`, though `mthop log`
+shows every message. The mailbox holds at most 100 unread messages from all sessions together, so
+one session can fill it; bus notices are not counted against this.
+
 ## Allowing messages
 
 mthop never changes permissions. A tool may ask before an agent sends a message, and Claude Code's

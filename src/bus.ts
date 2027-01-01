@@ -21,6 +21,12 @@ export const SYSTEM = 'mthop'
 /** Stands for every open session when used as a recipient. */
 export const EVERYONE = 'all'
 
+/**
+ * The mailbox of the human. It has no row in `sessions`, and no session can take the name, because a
+ * name cannot have an "@". Any process of this OS user can send under it, so it proves nothing.
+ */
+export const USER = '@user'
+
 const RESERVED = [TERMINAL, SYSTEM, EVERYONE]
 
 const BUSY_TIMEOUT_MS = 5000
@@ -147,6 +153,11 @@ export interface Message {
   deliveredAt: number | null
 }
 
+/** A message in the user's mailbox, with the time by which its sender expects the reply. */
+export interface Letter extends Message {
+  replyBy: number | null
+}
+
 /** How a message relates to a reply: it wants one by a time, or it is one. */
 interface ReplyLink {
   replyBy?: number
@@ -206,6 +217,11 @@ function toMessage(row: Row): Message {
     sentAt: integer(row, 'sent_at'),
     deliveredAt: row['delivered_at'] === null ? null : integer(row, 'delivered_at'),
   }
+}
+
+function toLetter(row: Row): Letter {
+  const replyBy = row['reply_by'] === null ? null : integer(row, 'reply_by')
+  return { ...toMessage(row), replyBy }
 }
 
 export function assertValidName(name: string): void {
@@ -401,7 +417,7 @@ export class Bus {
     }
     for (const [asker, ids] of waiting) {
       if (leaving.includes(asker)) continue
-      if (!this.#get('SELECT 1 FROM sessions WHERE name = ?', asker)) continue
+      if (asker !== USER && !this.#get('SELECT 1 FROM sessions WHERE name = ?', asker)) continue
       const questions = ids.map((id) => `#${id}`).join(', ')
       const body = `"${name}" was removed from mthop, so no reply will come to ${questions}.`
       this.#insert(SYSTEM, asker, body, { replyTo: ids[0] })
@@ -588,7 +604,9 @@ export class Bus {
     this.#transaction(() => {
       for (const row of overdue.all(name, Date.now())) {
         const peer = text(row, 'recipient')
-        const state = this.isOnline(peer) ? 'It is still online.' : 'It is offline.'
+        let state = this.isOnline(peer) ? 'It is still online.' : 'It is offline.'
+        // A person has no process to be online or offline.
+        if (peer === USER) state = 'Your user may not have seen the question.'
         const body = `"${peer}" has not replied yet. ${state}`
         this.#insert(SYSTEM, name, body, { replyTo: integer(row, 'id') })
       }
@@ -607,10 +625,11 @@ export class Bus {
     return this.#transaction(() => {
       const recipient = this.#renamed(address) ?? address
       if (sender === recipient) throw new UserError('A session cannot message itself.')
-      if (!this.#get('SELECT 1 FROM sessions WHERE name = ?', recipient)) {
+      if (recipient !== USER && !this.#get('SELECT 1 FROM sessions WHERE name = ?', recipient)) {
         throw new UserError(`${this.#unknown(recipient)}. Run "mthop peers" to list them.`)
       }
-      if (sender !== TERMINAL && !this.#get('SELECT 1 FROM sessions WHERE name = ?', sender)) {
+      const hasNoRow = sender === TERMINAL || sender === USER
+      if (!hasNoRow && !this.#get('SELECT 1 FROM sessions WHERE name = ?', sender)) {
         throw new UserError('MTHOP_SESSION does not name a session on the bus.')
       }
       this.#checkLimit(sender, 60_000, MAX_MESSAGES_PER_MINUTE, 'in a minute')
@@ -620,9 +639,8 @@ export class Bus {
         recipient,
       )
       if (integer(pending ?? {}, 'total') >= MAX_PENDING) {
-        throw new UserError(
-          `"${recipient}" has ${MAX_PENDING} messages waiting. Let it read them first.`,
-        )
+        const next = recipient === USER ? 'Tell your user here instead.' : 'Let it read them first.'
+        throw new UserError(`"${recipient}" has ${MAX_PENDING} messages waiting. ${next}`)
       }
       return this.#insert(sender, recipient, body, link)
     })
@@ -689,6 +707,41 @@ export class Bus {
       this.#db.prepare('UPDATE sessions SET listener_pid = NULL WHERE name = ?').run(name)
       return rows.map(toMessage).sort((a, b) => a.id - b.id)
     })
+  }
+
+  /**
+   * What was sent to the user, oldest first. `new` takes what was not delivered yet and marks it
+   * delivered, in one statement, so that of two readers only one gets each message. `peek` shows the
+   * same and marks nothing. `unanswered` shows every question without a reply, read or not, and
+   * marks nothing. Overdue notices for the user's own questions are added first, because no listener
+   * does it for a person.
+   */
+  inbox(view: 'new' | 'peek' | 'unanswered'): Letter[] {
+    this.remind(USER)
+    if (view === 'new') {
+      return this.#db
+        .prepare(
+          'UPDATE messages SET delivered_at = ? WHERE recipient = ? AND delivered_at IS NULL RETURNING *',
+        )
+        .all(Date.now(), USER)
+        .map(toLetter)
+        .sort((a, b) => a.id - b.id)
+    }
+    if (view === 'peek') {
+      return this.#db
+        .prepare('SELECT * FROM messages WHERE recipient = ? AND delivered_at IS NULL ORDER BY id')
+        .all(USER)
+        .map(toLetter)
+    }
+    // A notice of the bus answers nothing, so only a reply of the user counts.
+    return this.#db
+      .prepare(
+        `SELECT * FROM messages AS question WHERE recipient = ? AND reply_by IS NOT NULL
+         AND NOT EXISTS (SELECT 1 FROM messages WHERE reply_to = question.id AND sender = ?)
+         ORDER BY id`,
+      )
+      .all(USER, USER)
+      .map(toLetter)
   }
 
   /** Counts pending undelivered messages per recipient and overdue unanswered asks per sender. */
