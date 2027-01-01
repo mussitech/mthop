@@ -309,10 +309,8 @@ test('only Claude Code closing with no conversation keeps the old one', posix, a
   clock.mock.restore()
   const unchanged = bus.session('api')
   const agy: Account = { name: 'agy', tool: 'agy', home: undefined }
-  const accounts: Account[] = [
-    { name: 'claude-a', tool: 'claude', home: join(home, '.claude-a') },
-    agy,
-  ]
+  const claude: Account = { name: 'claude-a', tool: 'claude', home: join(home, '.claude-a') }
+  const accounts = [claude, agy]
   const options = { dangerous: false, prompt: undefined, extraArgs: [] }
   const stderr = t.mock.method(process.stderr, 'write', () => true)
 
@@ -341,6 +339,25 @@ test('only Claude Code closing with no conversation keeps the old one', posix, a
     replace: true,
   })
   assert.equal(bus.hasConversation('api'), false)
+
+  // With its hooks off Claude Code reports nothing, yet it can send, and a reply is not for the old one.
+  bus.register(session({ name: 'web', cwd: home, pid: 0, conversation: 'old-id' }))
+  writeFileSync(
+    join(home, 'claude'),
+    `#!${process.execPath}
+  const { DatabaseSync } = require('node:sqlite')
+  new DatabaseSync(${JSON.stringify(join(home, 'bus', 'bus.db'))})
+    .exec("INSERT INTO messages (sender, recipient, body, sent_at) VALUES ('web', '@user', 'hi', 0)")`,
+  )
+  await run(bus, {
+    ...options,
+    account: claude,
+    project: home,
+    name: 'web',
+    agent: undefined,
+    replace: true,
+  })
+  assert.equal(bus.hasConversation('web'), false)
 })
 
 test('the cleanup of briefs removes what mthop left, not a folder of yours', posix, async (t) => {

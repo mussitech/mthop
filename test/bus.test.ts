@@ -250,7 +250,7 @@ test('a failed resume keeps the old names, and an automatic name takes none', (t
   bus.register(session({ name: 'app-claude', pid: deadPid() }))
   bus.rename('app-claude', 'backend')
   const restore = bus.register(session({ name: 'backend' }))
-  restore()
+  restore(false)
   assert.equal(bus.isOnline('backend'), false)
   assert.equal(bus.send('a', 'app-claude', 'kept').recipient, 'backend')
   assert.equal(defaultName(bus, '/projects/app', 'claude'), 'app-claude-2')

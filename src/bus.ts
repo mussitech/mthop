@@ -303,17 +303,20 @@ export class Bus {
   /**
    * Returns how to put back what the name held, closed, for a session whose tool could not start or,
    * with `ran`, closed before it reported a conversation. A tool that ran counts as a use. It says
-   * whether it did: not when another launcher has the name by now, or, with `ran`, a conversation
-   * arrived. Messages are not touched.
+   * whether it did: not when another launcher has the name by now. With `ran`, also not when a
+   * conversation arrived, when there was none to put back, or when a message was sent under the name
+   * since: its reply belongs to no earlier conversation. Messages are not touched.
    */
   register(session: Session): (ran: boolean) => boolean {
-    const previous = this.#transaction(() => {
+    const { previous, lastMessage } = this.#transaction(() => {
       const row = this.#get('SELECT * FROM sessions WHERE name = ?', session.name)
       // A session made before reserved names ignored case still opens under its name.
       assertValidName(session.name, row ? session.name : session.name.toLowerCase())
       if (this.isOnline(session.name)) {
         throw new UserError(`A session named "${session.name}" is already running.`)
       }
+      // Ids only grow, so unlike a time they tell exactly what was sent from here on.
+      const newest = this.#get('SELECT coalesce(max(id), 0) AS id FROM messages')
       this.#db
         .prepare(
           'INSERT OR REPLACE INTO sessions (name, account, cwd, pid, agent, conversation, transcript, used_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?)',
@@ -328,16 +331,27 @@ export class Bus {
           session.transcript,
           Date.now(),
         )
-      return row
+      return { previous: row, lastMessage: integer(newest ?? {}, 'id') }
     })
-    return (ran) => this.#restore(session, previous, ran)
+    return (ran) => this.#restore(session, previous, lastMessage, ran)
   }
 
-  #restore({ name, pid }: Session, previous: Row | undefined, ran: boolean): boolean {
+  #restore(
+    { name, pid }: Session,
+    previous: Row | undefined,
+    lastMessage: number,
+    ran: boolean,
+  ): boolean {
     return this.#transaction(() => {
       const held = 'SELECT conversation FROM sessions WHERE name = ? AND pid = ?'
       const row = this.#get(held, name, pid)
-      if (!row || (ran && row['conversation'] !== null)) return false
+      if (!row) return false
+      if (ran) {
+        if (row['conversation'] !== null) return false
+        if (!previous || previous['conversation'] === null) return false
+        const sent = 'SELECT 1 FROM messages WHERE id > ? AND sender = ?'
+        if (this.#get(sent, lastMessage, name)) return false
+      }
       if (!previous) {
         this.#db.prepare('DELETE FROM sessions WHERE name = ?').run(name)
         return true
