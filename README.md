@@ -10,7 +10,7 @@
   <a href="https://github.com/mussitech/mthop/actions/workflows/ci.yml"><img src="https://github.com/mussitech/mthop/actions/workflows/ci.yml/badge.svg" alt="CI"></a>
   <a href="https://www.npmjs.com/package/mthop"><img src="https://img.shields.io/npm/v/mthop" alt="npm version"></a>
   <a href="LICENSE"><img src="https://img.shields.io/github/license/mussitech/mthop" alt="MIT license"></a>
-  <img src="https://img.shields.io/badge/node-%E2%89%A5%2024-d9b36a" alt="Node 24 or newer">
+  <img src="https://img.shields.io/badge/node-%E2%89%A5%2024.15-d9b36a" alt="Node 24.15 or newer">
 </p>
 
 <p align="center">
@@ -28,7 +28,7 @@ mthop connects them, and lets a conversation hop from one account to another.
 
 ## Install
 
-Needs Node.js 24 or newer, on macOS or Linux.
+Needs Node.js 24.15 or newer, on macOS or Linux.
 
 ```sh
 npm install -g mthop
