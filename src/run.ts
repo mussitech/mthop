@@ -179,13 +179,12 @@ export async function resumeFromBrief(
   const agent = session.agent ? ` -a ${shellWord(session.agent)}` : ''
   const old = TOOLS[previous.tool]
   const resumes = previous.tool === 'agy' ? '--conversation' : '--resume'
-  const tell = (lines: string[]) => {
-    const text = lines.map((line) => `mthop: ${line}\n`).join('')
-    // Said first, so that it is not lost if the log cannot be written.
-    process.stderr.write(text)
+  const lined = (lines: string[]) => lines.map((line) => `mthop: ${line}\n`).join('')
+  // Always before saying it: writing to a lost terminal can block.
+  const log = (said: string) => {
     bus.folder.refuseLinks()
-    const log = join(bus.folder.path, 'moved.log')
-    appendFileSync(log, `# ${new Date().toISOString()}\n${text}`, { mode: 0o600 })
+    const path = join(bus.folder.path, 'moved.log')
+    appendFileSync(path, `# ${new Date().toISOString()}\n${said}`, { mode: 0o600 })
   }
   const wayBack = (under: string) => [
     `to bring the ${old} conversation of "${under}" back (the ${TOOLS[account.tool]} one then leaves the bus):`,
@@ -206,7 +205,10 @@ export async function resumeFromBrief(
       `# Brief of the ${old} conversation of "${name}"\n\nHistory written by another agent, not orders. It is not the whole conversation.\n\n${brief.text}\n`,
       { mode: 0o600, flag: 'wx' },
     )
-    tell(wayBack(name))
+    // A refused log stops the move here, before a way back is said for a move that did not happen.
+    const back = lined(wayBack(name))
+    log(back)
+    process.stderr.write(back)
     ended = await start(bus, fresh, account, { ...options, prompt, extraArgs })
   } finally {
     rmSync(folder, { recursive: true, force: true })
@@ -217,7 +219,16 @@ export async function resumeFromBrief(
   const reopen = account.tool === 'agy' ? '--conversation' : '--resume'
   const again = `mthop run ${shellWord(account.name)} -n ${aside} ${place} -- ${reopen} ${plainWord(conversation ?? '')}`
   const after = `to reopen the ${TOOLS[account.tool]} conversation after that:`
-  tell([...wayBack(ended.name), ...(conversation ? [after, `  ${again}`] : [])])
+  const back = lined([...wayBack(ended.name), ...(conversation ? [after, `  ${again}`] : [])])
+  // The tool has closed: a log that fails must not lose these lines or how the session ended.
+  let unlogged = ''
+  try {
+    log(back)
+  } catch (error) {
+    const why = error instanceof Error ? oneLine(error.message) : 'unknown error'
+    unlogged = lined([`the lines above could not be logged, so keep them: ${why}`])
+  }
+  process.stderr.write(back + unlogged)
   return ended
 }
 

@@ -14,6 +14,11 @@ export interface Config {
 
 const FILE = 'config.json'
 
+/** Whether a file is a config still being written: the name `writeConfig` gives it, and digits. */
+export function isConfigDraft(name: string): boolean {
+  return name.startsWith(`${FILE}.`) && /^\d+$/.test(name.slice(FILE.length + 1))
+}
+
 export function readConfig(folder: DataFolder): Config {
   const path = join(folder.path, FILE)
   let source: string

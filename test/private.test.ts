@@ -14,7 +14,7 @@ import { Bus } from '../src/bus.ts'
 import { readConfig, writeConfig } from '../src/config.ts'
 import { DataFolder, isInside } from '../src/private.ts'
 import { resumeFromBrief } from '../src/run.ts'
-import { agyConversation, asked, session, temporaryDirectory } from './helpers.ts'
+import { agyConversation, asked, deadPid, session, temporaryDirectory } from './helpers.ts'
 
 const windows = {
   skip: process.platform !== 'win32' && 'POSIX modes keep the data folder private elsewhere',
@@ -114,7 +114,10 @@ test('on Windows, writes no brief through a link made during the question', wind
   process.env['MTHOP_AGY_BRAIN'] = join(home, 'brain')
   agyConversation(join(home, 'brain'), 'id', [asked(0, 'the request')])
   const elsewhere = join(home, 'elsewhere')
-  mkdirSync(elsewhere)
+  // Looks like the brief of a dead launcher, which is removed on the way to writing a new one: it
+  // stays only when the link is refused before anything is done in `briefs`.
+  const leftover = `${deadPid()}-leftover`
+  mkdirSync(join(elsewhere, leftover), { recursive: true })
   const bus = new Bus(DataFolder.resolve(join(home, 'data')))
   t.after(() => {
     bus.close()
@@ -136,5 +139,5 @@ test('on Windows, writes no brief through a link made during the question', wind
     },
   )
   await assert.rejects(moved, /is a link/)
-  assert.deepEqual(readdirSync(elsewhere), [])
+  assert.deepEqual(readdirSync(elsewhere), [leftover])
 })

@@ -4,6 +4,9 @@ import { basename, dirname, join, resolve, win32 } from 'node:path'
 import { UserError } from './errors.ts'
 import { oneLine } from './text.ts'
 
+/** Each retry follows a part that appeared meanwhile, so this covers several missing levels. */
+const LOCATE_ATTEMPTS = 8
+
 /**
  * The data folder, checked. Only `resolve` makes one, so nothing is opened in a folder that was not
  * checked, and everything is reached through `path`, never through the value it came from again.
@@ -46,8 +49,11 @@ function locate(directory: string): string {
   if (process.platform !== 'win32') return resolve(directory)
   // Asked of the system: USERPROFILE, which homedir() reads, can be set by anything.
   const profile = userInfo().homedir
-  // Asked twice at most: another mthop may be making the folder for the first time right now.
-  const real = realLocation(resolve(directory)) ?? realLocation(resolve(directory))
+  // Asked again, from the start: other first runs may be making the folder right now, level by level.
+  let real: string | undefined
+  for (let attempt = 0; real === undefined && attempt < LOCATE_ATTEMPTS; attempt++) {
+    real = realLocation(resolve(directory))
+  }
   if (real === undefined || !isInside(realpathSync.native(profile), real)) {
     throw new UserError(
       `${oneLine(directory)} is not a folder inside your Windows user folder (${oneLine(profile)}). mthop keeps its data only there, where other users cannot write. Change MTHOP_HOME.`,

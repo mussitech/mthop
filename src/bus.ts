@@ -1,6 +1,7 @@
 import { chmodSync, closeSync, existsSync, mkdirSync, openSync, readdirSync } from 'node:fs'
 import { join } from 'node:path'
 import { DatabaseSync, type SQLOutputValue } from 'node:sqlite'
+import { isConfigDraft } from './config.ts'
 import { UserError } from './errors.ts'
 import type { DataFolder } from './private.ts'
 import { isAlive, restartedSince } from './process.ts'
@@ -218,7 +219,8 @@ export class Bus {
     const file = join(folder, 'bus.db')
     // List first, then look for our files: another process may be creating the bus right now, and
     // whatever it had written by the time of the listing came after the file looked for.
-    const inUse = existsSync(folder) && readdirSync(folder).length > 0
+    // A config draft is ours too: another first run may not have renamed it yet.
+    const inUse = existsSync(folder) && !readdirSync(folder).every(isConfigDraft)
     if (inUse && !existsSync(file) && !existsSync(join(folder, 'config.json'))) {
       throw new UserError(`${oneLine(folder)} belongs to something else. Change MTHOP_HOME.`)
     }
