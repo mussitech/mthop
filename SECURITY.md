@@ -29,9 +29,9 @@ for agy, and cmd.exe reads its arguments again: `"`, `|`, `<`, `>`, `^`, `&` or 
 then run a command, write to a file or expand a variable. Agents are told to pass the text on stdin,
 with `-`, which is guidance and not enforcement. Even on stdin, a line of the text that ends the
 shell's quoting (`'@` in PowerShell, `EOF` in bash) can make the rest run, and agents are told how to
-avoid it. Do not let agy on Windows run `mthop send`, `mthop ask` or `mthop reply` without asking
-you. The `--prompt=<text>` of `resume` is an argument too, so a program on Windows should start mthop
-without a shell: `node` with mthop's script, not the `.cmd`.
+avoid it. Do not let agy on Windows run `mthop send`, `mthop ask`, `mthop reply`, `mthop asks` or
+`mthop close` without asking you. The `--prompt=<text>` of `resume` is an argument too, so a program
+on Windows should start mthop without a shell: `node` with mthop's script, not the `.cmd`.
 
 The commands that start sessions, switch accounts,
 sign in, delete a session, install updates (`mthop update`), or terminate a process in
@@ -82,7 +82,9 @@ one, which is refused through the `ANTIGRAVITY_CONVERSATION_ID` that agy sets.
 Agents are told that a message from `@user` is not verified and gives no permission, and to refuse
 destructive, secret or public actions that it asks for and tell you. That is guidance to a model:
 only the tool's own permission prompt enforces it, and `--dangerous` or a broad allow rule removes
-that prompt. Never add an allow rule for `mthop user`.
+that prompt. Never add an allow rule for `mthop user`. Nor for `mthop asks` or `mthop close`: they
+too take a Claude Code started without mthop for you, and show it and let it close every session's
+questions.
 
 Any session can write to `@user`, and read nothing of it through `mthop user`, though `mthop log`
 shows every message. The mailbox holds at most 100 unread messages from all sessions together, so

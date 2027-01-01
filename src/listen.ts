@@ -1,4 +1,4 @@
-import type { Bus, Message } from './bus.ts'
+import type { Bus, Letter } from './bus.ts'
 import { type Doorbell, openDoorbell } from './doorbell.ts'
 
 /** How often to look without a ring: one can be missed, and reminders come due. */
@@ -8,7 +8,7 @@ const CHECK_MS = 1000
  * Waits for the session's next messages. Returns none when another listener is
  * already waiting or when the session ended. Wakes as soon as a message is committed.
  */
-export async function listen(bus: Bus, name: string): Promise<Message[]> {
+export async function listen(bus: Bus, name: string): Promise<Letter[]> {
   if (!bus.startListening(name, process.pid)) return []
   const { pid } = bus.session(name)
   // Opened before the first look, so that nothing committed after that look goes unheard.
@@ -25,7 +25,7 @@ async function waitForMessages(
   name: string,
   pid: number,
   doorbell: Doorbell,
-): Promise<Message[]> {
+): Promise<Letter[]> {
   for (;;) {
     // Looked up each time, because the session can be renamed while this waits.
     const session = bus.running(name, pid)

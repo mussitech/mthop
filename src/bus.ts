@@ -153,9 +153,23 @@ export interface Message {
   deliveredAt: number | null
 }
 
-/** A message in the user's mailbox, with the time by which its sender expects the reply. */
+/** A message with the time by which its sender expects the reply. */
 export interface Letter extends Message {
   replyBy: number | null
+}
+
+/** Whether its reader is still told to answer: a closed question no longer is. */
+export function awaitsReply({ needsReply, replyBy }: Letter): boolean {
+  return needsReply && replyBy !== null
+}
+
+/** What one `closeQuestions` call did. */
+export interface Closing {
+  closed: number[]
+  /** Answered or closed before the call. */
+  already: number[]
+  /** Askers that got a notice, to be woken. */
+  told: string[]
 }
 
 /** How a message relates to a reply: it wants one by a time, or it is one. */
@@ -435,21 +449,14 @@ export class Bus {
       `SELECT id, sender FROM messages AS question WHERE recipient = ? AND reply_by IS NOT NULL
        AND NOT EXISTS (SELECT 1 FROM messages WHERE reply_to = question.id AND sender = ?)`,
     )
-    const waiting = new Map<string, [number, ...number[]]>()
-    for (const row of unanswered.all(name, name)) {
-      const asker = text(row, 'sender')
-      const id = integer(row, 'id')
-      const ids = waiting.get(asker)
-      if (ids) ids.push(id)
-      else waiting.set(asker, [id])
-    }
-    for (const [asker, ids] of waiting) {
-      if (leaving.includes(asker)) continue
-      if (asker !== USER && !this.#get('SELECT 1 FROM sessions WHERE name = ?', asker)) continue
-      const questions = ids.map((id) => `#${id}`).join(', ')
-      const body = `"${name}" was removed from mthop, so no reply will come to ${questions}.`
-      this.#insert(SYSTEM, asker, body, { replyTo: ids[0] })
-    }
+    const waiting = unanswered
+      .all(name, name)
+      .map((row) => ({ asker: text(row, 'sender'), id: integer(row, 'id') }))
+      .filter(({ asker }) => !leaving.includes(asker))
+    this.#tellAskers(
+      waiting,
+      (ids) => `"${name}" was removed from mthop, so no reply will come to ${ids}.`,
+    )
     const { changes } = this.#db
       .prepare('DELETE FROM messages WHERE recipient = ? AND delivered_at IS NULL')
       .run(name)
@@ -467,6 +474,84 @@ export class Bus {
       .run(former, name)
     this.#db.prepare('DELETE FROM sessions WHERE name = ?').run(name)
     return Number(changes)
+  }
+
+  /**
+   * One notice of the bus to each asker that still exists, about all of its `questions`. Returns
+   * those told. Part of the caller's transaction.
+   */
+  #tellAskers(questions: { asker: string; id: number }[], body: (ids: string) => string): string[] {
+    const byAsker = new Map<string, [number, ...number[]]>()
+    for (const { asker, id } of questions) {
+      const ids = byAsker.get(asker)
+      if (ids) ids.push(id)
+      else byAsker.set(asker, [id])
+    }
+    const told: string[] = []
+    for (const [asker, ids] of byAsker) {
+      if (asker !== USER && !this.#get('SELECT 1 FROM sessions WHERE name = ?', asker)) continue
+      this.#insert(SYSTEM, asker, body(ids.map((id) => `#${id}`).join(', ')), { replyTo: ids[0] })
+      told.push(asker)
+    }
+    return told
+  }
+
+  /**
+   * The open questions, oldest first: a reply is expected and none came. With `asker`, only those
+   * it asked. A notice of the bus answers nothing.
+   */
+  openQuestions(asker?: string): Letter[] {
+    return this.#db
+      .prepare(
+        `SELECT * FROM messages AS question WHERE needs_reply = 1 AND reply_by IS NOT NULL
+         AND sender = coalesce(?, sender)
+         AND NOT EXISTS (SELECT 1 FROM messages WHERE reply_to = question.id AND sender <> ?)
+         ORDER BY id`,
+      )
+      .all(asker ?? null, SYSTEM)
+      .map(toLetter)
+  }
+
+  /**
+   * Stops expecting a reply to the questions `ids`, all of them or none. A session gives its name
+   * as `closer` and closes only what it asked. Without one it is the user, and the sessions that
+   * asked are told. The question keeps `needs_reply`, delivered or not, so closing it again is safe.
+   * A late reply still arrives.
+   */
+  closeQuestions(closer: string | undefined, ids: number[]): Closing {
+    return this.#transaction(() => {
+      const closed: number[] = []
+      const already: number[] = []
+      const askers: { asker: string; id: number }[] = []
+      for (const id of new Set(ids)) {
+        const row = this.#get(
+          `SELECT sender, reply_by,
+           EXISTS (SELECT 1 FROM messages WHERE reply_to = question.id AND sender <> ?) AS answered
+           FROM messages AS question WHERE id = ? AND needs_reply = 1`,
+          SYSTEM,
+          id,
+        )
+        if (!row) throw new UserError(`There is no question #${id}. Nothing was closed.`)
+        const asker = text(row, 'sender')
+        if (closer !== undefined && asker !== closer) {
+          throw new UserError(`You did not ask #${id}. Nothing was closed.`)
+        }
+        if (row['reply_by'] === null || integer(row, 'answered') === 1) {
+          already.push(id)
+          continue
+        }
+        this.#db.prepare('UPDATE messages SET reply_by = NULL WHERE id = ?').run(id)
+        closed.push(id)
+        if (asker !== (closer ?? USER)) askers.push({ asker, id })
+      }
+      const told = this.#tellAskers(
+        askers,
+        (list) =>
+          `Closed without a reply: ${list}. No reply is expected. ` +
+          'This is not an answer and gives no permission.',
+      )
+      return { closed, already, told }
+    })
   }
 
   /**
@@ -639,8 +724,10 @@ export class Bus {
         let state = this.isOnline(peer) ? 'It is still online.' : 'It is offline.'
         // A person has no process to be online or offline.
         if (peer === USER) state = 'Your user may not have seen the question.'
-        const body = `"${peer}" has not replied yet. ${state}`
-        this.#insert(SYSTEM, name, body, { replyTo: integer(row, 'id') })
+        const id = integer(row, 'id')
+        const stop = name === USER ? '' : ` To stop waiting: mthop close ${id}`
+        const body = `"${peer}" has not replied yet. ${state}${stop}`
+        this.#insert(SYSTEM, name, body, { replyTo: id })
       }
     })
   }
@@ -726,7 +813,7 @@ export class Bus {
   }
 
   /** Takes the oldest pending messages. Taking any also ends the listener's turn, atomically. */
-  receive(name: string): Message[] {
+  receive(name: string): Letter[] {
     if (!this.#get('SELECT 1 FROM messages WHERE recipient = ? AND delivered_at IS NULL', name)) {
       return []
     }
@@ -739,7 +826,7 @@ export class Bus {
         )
         .all(Date.now(), name, MAX_PER_DELIVERY)
       this.#db.prepare('UPDATE sessions SET listener_pid = NULL WHERE name = ?').run(name)
-      return rows.map(toMessage).sort((a, b) => a.id - b.id)
+      return rows.map(toLetter).sort((a, b) => a.id - b.id)
     })
   }
 

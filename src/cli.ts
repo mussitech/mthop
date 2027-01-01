@@ -16,6 +16,7 @@ import {
 } from './accounts.ts'
 import {
   assertValidName,
+  awaitsReply,
   Bus,
   EVERYONE,
   type Letter,
@@ -49,7 +50,7 @@ import {
   type SharedOptions,
 } from './run.ts'
 import { readUserHooks, type UserHooks } from './tools/claude-hooks.ts'
-import { oneLine, plainWord, safeJson, visible } from './text.ts'
+import { clipLine, oneLine, plainWord, safeJson, visible } from './text.ts'
 import { runUpdate } from './update.ts'
 import { type Limit, readUsage, type UsageGroup } from './usage.ts'
 
@@ -91,6 +92,8 @@ Messages:
   mthop send <session> ${TEXT.padEnd(6)}    Send a message
   mthop ask <session> ${TEXT.padEnd(6)}     Send a message that needs a reply (for agents)
   mthop reply <id> ${TEXT.padEnd(6)}        Answer a message (for agents)
+  mthop asks [--json]            List questions still waiting for a reply
+  mthop close [--json] <id>...   Stop waiting for a reply (a late one still arrives)
   mthop listen                   Wait for messages (for agents)
   mthop log [-l <count>] [--json]  Show recent messages (default: 20)
 
@@ -103,6 +106,9 @@ Your mailbox, ${USER} (these are refused inside a session):
   mthop user inbox --read <ids> [--json]     Mark these as read, such as "3,4", and show no message
 
 A <session> of "all" is every other open session. A ${TEXT === '-' ? 'text' : TEXT} of "-" is read from stdin.
+
+In a session, "asks" and "close" cover only what it asked. In a terminal, they cover all, and
+a session that asked is told what was closed. Closing does not withdraw a question.
 
 Options for run:
   -a, --agent <name>     Agent to start with, from your project or your tool's settings
@@ -239,12 +245,17 @@ function isLeftover(bus: Bus, name: string): boolean {
   return launcher !== undefined && bus.session(name).pid !== Number(launcher)
 }
 
+/** Whether mthop or agy marked this process as an agent's. */
+function isInsideSession(): boolean {
+  return Boolean(process.env['MTHOP_SESSION'] || process.env['ANTIGRAVITY_CONVERSATION_ID'])
+}
+
 /**
  * Starting sessions and signing in are for the user. An agent that a message tricked must not
  * get a new agent with fewer limits this way. Nor may it delete what the bus has on a session.
  */
 function refuseInsideSession(command: string): void {
-  if (process.env['MTHOP_SESSION'] || process.env['ANTIGRAVITY_CONVERSATION_ID']) {
+  if (isInsideSession()) {
     throw new UserError(`"mthop ${command}" is for the user, in a terminal outside a session.`)
   }
 }
@@ -743,16 +754,13 @@ async function monitorCommand(args: string[]): Promise<number> {
       return 0
     }
 
-    const insideSession = Boolean(
-      process.env['MTHOP_SESSION'] || process.env['ANTIGRAVITY_CONVERSATION_ID'],
-    )
     return await runMonitorTui({
       collector,
       window,
       sort,
       filter,
       intervalMs: Math.round(clampedIntervalSec * 1000),
-      insideSession,
+      insideSession: isInsideSession(),
     })
   } finally {
     collector.dispose()
@@ -969,6 +977,14 @@ function messageId(reference: string): number {
   return id
 }
 
+/** Stricter than `messageId`, for ids that change what is stored. */
+function listedId(reference: string): number {
+  if (!/^#?[1-9]\d*$/.test(reference)) {
+    throw new UserError(`"${reference}" is not a message id.`)
+  }
+  return messageId(reference)
+}
+
 async function replyCommand(args: string[]): Promise<void> {
   const { positionals } = parseArgs({ args, allowPositionals: true })
   const [reference, body] = await addressAndText(positionals, `mthop reply <id> ${TEXT}`)
@@ -978,6 +994,61 @@ async function replyCommand(args: string[]): Promise<void> {
   const message = bus.reply(sender, id, body)
   report(bus, message)
   await ring(bus, message.recipient)
+}
+
+/**
+ * The session that may see and close only what it asked, or undefined for the user. An agy one that
+ * mthop cannot tell which session it is gets refused. A Claude Code started without mthop carries no
+ * mark, so it counts as the user.
+ */
+function askingSession(bus: Bus): string | undefined {
+  return isInsideSession() ? ownSession(bus) : undefined
+}
+
+function asksCommand(args: string[]): void {
+  const { values } = parseArgs({ args, options: { json: { type: 'boolean', default: false } } })
+  const bus = openBus()
+  const questions = bus.openQuestions(askingSession(bus))
+  if (values.json) {
+    const list = questions.map(({ id, sender, recipient, body, sentAt, replyBy, deliveredAt }) => ({
+      id,
+      sender,
+      recipient,
+      body,
+      sent_at: sentAt,
+      reply_by: replyBy,
+      delivered_at: deliveredAt,
+    }))
+    print(safeJson(list))
+  } else if (questions.length === 0) {
+    print('No open questions.')
+  } else {
+    for (const question of questions) print(questionText(question))
+  }
+}
+
+function questionText({ id, sender, recipient, body, sentAt }: Letter): string {
+  const time = new Date(sentAt).toLocaleString()
+  const who = `${oneLine(sender)} -> ${oneLine(recipient)}`
+  return `#${id} ${time} ${who}\n  ${clipLine(body, 78)}\nClose: mthop close ${id}`
+}
+
+async function closeCommand(args: string[]): Promise<void> {
+  const { values, positionals } = parseArgs({
+    args,
+    allowPositionals: true,
+    options: { json: { type: 'boolean', default: false } },
+  })
+  if (positionals.length === 0) throw new UserError('Usage: mthop close [--json] <id>...')
+  const ids = positionals.map(listedId)
+  const bus = openBus()
+  const { closed, already, told } = bus.closeQuestions(askingSession(bus), ids)
+  if (values.json) print(safeJson({ closed, already }))
+  else {
+    const list = (those: number[]) => those.map((id) => `#${id}`).join(', ') || 'none'
+    print(`Closed: ${list(closed)}. Already answered or closed: ${list(already)}.`)
+  }
+  await Promise.all(told.map((name) => ring(bus, name)))
 }
 
 /** What the user does as `@user`. With `--json`, only the id of the one message is printed. */
@@ -1042,12 +1113,7 @@ function inboxCommand(args: string[]): void {
     if (values.peek || values.unanswered) {
       throw new UserError('--read does not combine with --peek or --unanswered.')
     }
-    const ids = values.read.split(',').map((reference) => {
-      if (!/^#?[1-9]\d*$/.test(reference)) {
-        throw new UserError(`"${reference}" is not a message id.`)
-      }
-      return messageId(reference)
-    })
+    const ids = values.read.split(',').map(listedId)
     const marked = openBus().markRead(ids)
     if (values.json) print(safeJson(marked))
     return
@@ -1078,11 +1144,12 @@ function inboxCommand(args: string[]): void {
   }
 }
 
-function letterText({ id, sender, body, sentAt, needsReply, replyTo }: Letter): string {
+function letterText(letter: Letter): string {
+  const { id, sender, body, sentAt, replyTo } = letter
   const time = new Date(sentAt).toLocaleString()
   const about = replyTo === null ? '' : ` (about #${replyTo})`
   const answer = TEXT === '-' ? TEXT : `'${TEXT}'`
-  const asks = needsReply ? `\nAnswer: mthop user reply ${id} ${answer}` : ''
+  const asks = awaitsReply(letter) ? `\nAnswer: mthop user reply ${id} ${answer}` : ''
   return `#${id} ${time} from ${oneLine(sender)}${about}\n  ${visible(body).replaceAll('\n', '\n  ')}${asks}`
 }
 
@@ -1240,6 +1307,12 @@ async function main([command, ...args]: string[]): Promise<number> {
     case 'reply':
       await replyCommand(args)
       return 0
+    case 'asks':
+      asksCommand(args)
+      return 0
+    case 'close':
+      await closeCommand(args)
+      return 0
     case 'user':
       return await userCommand(args)
     case 'log':
@@ -1279,9 +1352,10 @@ try {
   process.exitCode = await main(process.argv.slice(2))
 } catch (error) {
   if (!isUsageError(error)) throw error
-  // Programs that send as the user, or forget with a time, read the refusal as one line.
+  // Programs that send as the user, close, or forget with a time, read the refusal as one line.
   const program =
     process.argv[2] === 'user' ||
+    process.argv[2] === 'close' ||
     (process.argv[2] === 'forget' && process.argv.some((arg) => arg.startsWith('--unused-since')))
   const why = program ? oneLine(error.message) : visible(error.message)
   process.stderr.write(`mthop: ${why}\n`)

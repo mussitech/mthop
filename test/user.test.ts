@@ -27,6 +27,7 @@ function mailbox(t: TestContext) {
     bus,
     user: (...args: string[]) => run({}, ['user', ...args]),
     inside: (...args: string[]) => run({ MTHOP_SESSION: 'a' }, args),
+    terminal: (...args: string[]) => run({}, args),
   }
 }
 
@@ -89,4 +90,59 @@ test('keeps the mailbox out of sessions, their names and "all"', (t) => {
   assert.equal(user('inbox', '--json').stdout, '[]\n')
   const listed = bus.peers().map((peer) => peer.name)
   assert.deepEqual(listed, ['a', 'b'])
+})
+
+test('a session closes only what it asked, all or nothing, and a late reply arrives', (t) => {
+  const { bus, inside, terminal } = mailbox(t)
+  bus.ask('a', 'b', 'delivered', -1)
+  bus.receive('b')
+  bus.ask('a', 'b', 'not delivered', -1)
+  bus.ask('b', 'a', 'of another', 60_000)
+  const open = (run: typeof inside): unknown => JSON.parse(run('asks', '--json').stdout)
+  const openIds = (run: typeof inside) =>
+    Array.from(run('asks', '--json').stdout.matchAll(/"id":(\d+)/g), (match) => Number(match[1]))
+  assert.deepEqual(openIds(inside), [1, 2])
+  assert.partialDeepStrictEqual(open(inside), [{ id: 1 }, { id: 2, delivered_at: null }])
+  const refused = inside('close', '1', '3')
+  assert.equal(refused.status, 1)
+  assert.match(refused.stderr, /^mthop: You did not ask #3\..*\n$/)
+  assert.equal(terminal('close', '1', '99').status, 1)
+  assert.deepEqual(openIds(terminal), [1, 2, 3])
+
+  const done = inside('close', '--json', '1', '2', '1')
+  assert.equal(done.stdout, '{"closed":[1,2],"already":[]}\n')
+  // Delivered or not, closing again is safe.
+  const again = inside('close', '--json', '1', '2')
+  assert.equal(again.stdout, '{"closed":[],"already":[1,2]}\n')
+  const ids = (messages: { id: number }[]) => messages.map(({ id }) => id)
+  assert.deepEqual(ids(bus.openQuestions()), [3])
+  const asking = bus.history(3).map(({ needsReply }) => needsReply)
+  assert.deepEqual(asking, [true, true, true])
+  assert.doesNotMatch(render(bus.receive('b')), /needs a reply/)
+  bus.remind('a')
+  // No notice to the one that closed, and no reminder: only the question of "b" is there.
+  assert.deepEqual(ids(bus.receive('a')), [3])
+  bus.reply('b', 1, 'late')
+  assert.partialDeepStrictEqual(bus.receive('a'), [{ sender: 'b', replyTo: 1 }])
+  const toUser = bus.ask('a', USER, 'for you', 60_000)
+  assert.equal(inside('close', `${toUser.id}`).status, 0)
+  assert.doesNotMatch(terminal('user', 'inbox').stdout, /Answer:/)
+})
+
+test('the user closes any question, and each session that asked gets one notice', (t) => {
+  const { bus, terminal } = mailbox(t)
+  bus.ask('a', 'b', 'one', 60_000)
+  bus.ask('a', 'b', 'two', 60_000)
+  bus.ask(USER, 'b', 'mine', 60_000)
+  bus.ask('a', 'b', 'answered', 60_000)
+  bus.reply('b', 4, 'yes')
+  bus.receive('a')
+  const done = terminal('close', '--json', '1', '2', '3', '4')
+  assert.equal(done.stdout, '{"closed":[1,2,3],"already":[4]}\n')
+  const notices = bus.receive('a')
+  assert.partialDeepStrictEqual(notices, [{ sender: 'mthop', replyTo: 1 }])
+  assert.equal(notices.length, 1)
+  assert.match(notices[0]?.body ?? '', /#1, #2\. No reply is expected/)
+  // The user closed its own question, so it is not told.
+  assert.deepEqual(bus.inbox('peek'), [])
 })

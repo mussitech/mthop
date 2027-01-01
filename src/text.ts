@@ -52,3 +52,19 @@ export function plainWord(value: string): string {
 export function oneLine(text: string): string {
   return visible(text).replace(/\s+/g, ' ').trim()
 }
+
+/**
+ * `oneLine`, cut to take at most `columns` of a terminal, with "..." where it was cut. Anything
+ * beyond ASCII is counted as two columns, the most a terminal gives it.
+ */
+export function clipLine(text: string, columns: number): string {
+  const line = oneLine(text)
+  let used = 0
+  let start = ''
+  for (const character of line) {
+    used += /^[ -~]$/.test(character) ? 1 : 2
+    if (used > columns) return `${start}...`
+    if (used <= columns - 3) start += character
+  }
+  return line
+}

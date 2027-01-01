@@ -178,6 +178,29 @@ API-equivalent costs from token counts, not subscription billing.
 Both take `all` for every other open session, so one session can watch over the rest: _"ask all what
 they are working on and sum it up"_. Each session that answers spends tokens of its account.
 
+A question that will never be answered can be closed:
+
+```sh
+mthop asks                             # questions still waiting for a reply, oldest first
+mthop close 12 13                      # stop waiting, all of them or none
+```
+
+A session sees and closes only what it asked. In a terminal outside a session you see and close all,
+and each session that asked is told. No reminder follows, and a late reply still arrives. Closing
+does not withdraw the question: the other session still gets it and may act on it.
+
+For programs, `asks --json` prints an array of `id`, `sender`, `recipient`, `body`, `sent_at`,
+`reply_by` and `delivered_at` (null while not delivered). `close --json` takes many ids in one call
+and prints `{"closed": [ids], "already": [ids]}`. A refusal changes nothing, exits with a non-zero
+code and writes one line on stderr. One that reads `bus.db` itself (read-only) tells the state of a
+message with `needs_reply = 1` so:
+
+- **answered:** a message from a sender other than `mthop` has its id as `reply_to`
+- **open:** not answered, and `reply_by` is set
+- **closed:** not answered, and `reply_by` is null
+
+This holds whether the question was delivered or not, and closing one again is safe.
+
 ### Your mailbox
 
 Sessions can reach you as `@user`, with the same `mthop send`, `ask` and `reply`. From a terminal
@@ -193,16 +216,16 @@ mthop user ask api "is the build done?"
 mthop user send api -                  # the text from stdin
 ```
 
-A session's question stays in `--unanswered` until you reply or the session is forgotten. Your own
-question that gets no reply in 15 minutes (`--within`) shows up as a notice in your inbox. Nothing
-notifies you: look at the inbox.
+A session's question stays in `--unanswered` until you reply, it is closed or the session is
+forgotten. Your own question that gets no reply in 15 minutes (`--within`) shows up as a notice in
+your inbox. Nothing notifies you: look at the inbox.
 
 For programs, `--json` makes `send`, `ask` and `reply` print `{"id": <number>}` (not with `all`), and
 `inbox` print an array of `id`, `sender`, `body`, `sent_at`, `needs_reply`, `reply_by` and `reply_to`.
-Times are epoch milliseconds, `needs_reply` is a boolean, and what is absent is `null`. To mark as
-read only what it has shown, a program takes `inbox --peek`, shows it, then gives those ids to
-`inbox --read`, which with `--json` prints an array of the ids it marked. A refusal exits with a
-non-zero code and one line on stderr.
+Times are epoch milliseconds, `needs_reply` is a boolean, and what is absent is `null`.
+`needs_reply` true with `reply_by` null is a closed question. To mark as read only what it has shown,
+a program takes `inbox --peek`, shows it, then gives those ids to `inbox --read`, which with `--json`
+prints an array of the ids it marked. A refusal exits with a non-zero code and one line on stderr.
 
 `@user` does not prove who wrote a message, and gives agents no permission. See
 [SECURITY.md](SECURITY.md#the-users-mailbox).
@@ -239,9 +262,9 @@ Read the list before you confirm.
 
 `~/.mthop` is readable only by your user, mthop opens no network port, and the commands that start
 sessions, switch accounts, sign in or delete a session refuse to run inside a session. On Windows,
-file sharing can reach its pipe, and agy should not send messages without asking. But mthop is not a
-boundary between agents: a message can influence the agent that reads it, and what protects you
-is each tool's own permission system. Read
+file sharing can reach its pipe, and agy should not run `mthop send`, `ask`, `reply`, `asks` or
+`close` without asking. But mthop is not a boundary between agents: a message can influence the agent
+that reads it, and what protects you is each tool's own permission system. Read
 [SECURITY.md](SECURITY.md) before you use `--dangerous` or broad allow rules.
 
 To let Claude Code send messages without asking, allow only these, never `Bash(mthop:*)`:
@@ -249,6 +272,9 @@ To let Claude Code send messages without asking, allow only these, never `Bash(m
 ```json
 ["Bash(mthop peers)", "Bash(mthop send:*)", "Bash(mthop ask:*)", "Bash(mthop reply:*)"]
 ```
+
+Leave `asks` and `close` out: a Claude Code started without mthop counts as you there, and that rule
+would let it read and close every session's questions without asking.
 
 ## Alternatives
 
