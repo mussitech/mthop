@@ -65,6 +65,11 @@ export function isStringList(value: unknown): value is string[] {
   return Array.isArray(value) && value.every(isString)
 }
 
+/** The fields of a parsed JSON object, and none for any other value. */
+export function fields(value: unknown): Map<string, unknown> {
+  return new Map<string, unknown>(typeof value === 'object' && value ? Object.entries(value) : [])
+}
+
 export function writeConfig(folder: DataFolder, config: Config): void {
   mkdirSync(folder.path, { recursive: true, mode: 0o700 })
   const path = join(folder.path, CONFIG_FILE)

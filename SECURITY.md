@@ -65,8 +65,8 @@ message body cannot imitate a header.
 The hooks of `--merge-settings <file>` run commands as your user, for as long as the session is open.
 mthop checks the shape of the file, not what its hooks do: use only a file you trust. While the
 session is open, the merged settings are in `~/.mthop/settings`, readable only by you, and a process
-of your user could change them. A launcher that is killed outright (`SIGKILL`) leaves its copy there,
-until the next start with `--merge-settings`.
+of your user could change them. A launcher that ends abruptly can leave its copy there; a later start
+with `--merge-settings` removes it once that process id is free.
 
 ## The user's mailbox
 

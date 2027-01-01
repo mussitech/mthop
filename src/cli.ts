@@ -1011,13 +1011,12 @@ function inboxCommand(args: string[]): void {
       read: { type: 'string' },
     },
   })
-  // Filled with what this run alone took from the mailbox.
-  let taken: number[] = []
-  let bus: Bus | undefined = undefined
-  // A reader that has gone, as in a pipe to a program that ended, gets no stack trace, and what it
-  // was not given is new again. Only this run had these, so no other reader saw them meanwhile.
+  // Makes new again what this run took from the mailbox, once it has taken something.
+  let giveBack: () => void = () => undefined
+  // A reader that has gone, as in a pipe to a program that ended, gets no stack trace, and all the
+  // messages of this run are new again, also any it was given. No other run took them meanwhile.
   process.stdout.once('error', () => {
-    bus?.markUnread(taken)
+    giveBack()
     process.stderr.write('mthop: the output could not be written.\n')
     process.exitCode = 1
   })
@@ -1036,9 +1035,13 @@ function inboxCommand(args: string[]): void {
     return
   }
   const view = values.unanswered ? 'unanswered' : values.peek ? 'peek' : 'new'
-  bus = openBus()
+  const bus = openBus()
   const letters = bus.inbox(view)
-  if (view === 'new') taken = letters.map(({ id }) => id)
+  if (view === 'new') {
+    giveBack = () => {
+      bus.markUnread(letters.map(({ id }) => id))
+    }
+  }
   if (values.json) {
     const list = letters.map(({ id, sender, body, sentAt, needsReply, replyBy, replyTo }) => ({
       id,

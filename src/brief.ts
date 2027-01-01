@@ -1,4 +1,5 @@
 import { createReadStream } from 'node:fs'
+import { fields } from './config.ts'
 import { UserError } from './errors.ts'
 import { AGY_LISTEN_END, AGY_NO_TASK } from './tools/agy.ts'
 import { oneLine, visible } from './text.ts'
@@ -48,10 +49,6 @@ export interface Brief {
   summarized: boolean
   /** The last thing the user typed, also when a summary replaced it. Empty when there is none. */
   lastAsked: string
-}
-
-function fields(value: unknown): Map<string, unknown> {
-  return new Map<string, unknown>(typeof value === 'object' && value ? Object.entries(value) : [])
 }
 
 /** The text of a message, without its tool calls, tool results, thinking and images. */

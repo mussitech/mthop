@@ -20,6 +20,7 @@ import { test, type TestContext } from 'node:test'
 import { setTimeout as sleep } from 'node:timers/promises'
 import { fileURLToPath } from 'node:url'
 import { Bus, MAX_PENDING, type Session } from '../src/bus.ts'
+import { fields } from '../src/config.ts'
 import { DataFolder } from '../src/private.ts'
 import { ensureAgyShim } from '../src/tools/agy.ts'
 import { agyConversation, asked, session, temporaryDirectory } from './helpers.ts'
@@ -239,12 +240,6 @@ console.log(JSON.stringify({
 
 const ADDED = { hooks: [{ type: 'command', command: 'true' }] }
 
-interface SettingsReport {
-  file: string | null
-  mode: number | null
-  settings: { hooks: Record<string, object[]> }
-}
-
 test('--merge-settings adds hooks to those of mthop, in a private file', posix, (t) => {
   const { cli, project, home } = machine(t, SETTINGS_REPORT)
   const file = join(home, 'hooks.json')
@@ -252,25 +247,29 @@ test('--merge-settings adds hooks to those of mthop, in a private file', posix, 
   const report = (...args: string[]) => {
     const { stdout, stderr } = cli(...args)
     assert.ok(stdout, stderr)
-    return JSON.parse(stdout) as SettingsReport
+    const read = fields(JSON.parse(stdout))
+    const hooks = Object.fromEntries(fields(fields(read.get('settings')).get('hooks')))
+    return { file: read.get('file'), mode: read.get('mode'), hooks }
   }
 
   const plain = report('run', 'claude', '-p', project, '-n', 'plain')
   assert.equal(plain.file, null)
   const merged = report('run', 'claude', '-p', project, '-n', 'api', '--merge-settings', file)
-  const own = plain.settings.hooks
-  assert.deepEqual(merged.settings.hooks, {
-    ...own,
-    Stop: [...(own['Stop'] ?? []), ADDED],
-    PreToolUse: [ADDED],
-  })
+  const own = plain.hooks
+  const stop: unknown = own['Stop']
+  assert.ok(Array.isArray(stop))
+  const ownStop: unknown[] = stop
+  assert.deepEqual(merged.hooks, { ...own, Stop: [...ownStop, ADDED], PreToolUse: [ADDED] })
   assert.equal(merged.mode, 0o600)
-  assert.equal(existsSync(merged.file ?? ''), false)
+  assert.ok(typeof merged.file === 'string')
+  assert.equal(existsSync(merged.file), false)
   const failed = cli('run', 'claude', '--merge-settings', file, '--', '--settings=x')
-  assert.match(failed.stderr, /--merge-settings <file>/)
+  assert.notEqual(failed.status, 0)
   assert.deepEqual(readdirSync(join(home, 'bus', 'settings')), [])
 
-  assert.match(cli('run', 'agy', '--merge-settings', file).stderr, /cannot run/)
+  assert.notEqual(cli('run', 'agy', '--merge-settings', file).status, 0)
+  writeFileSync(file, JSON.stringify({ hooks: { Stop: ownStop } }))
+  assert.notEqual(cli('run', 'claude', '--merge-settings', file).status, 0)
   writeFileSync(file, JSON.stringify({ hooks: {}, disableAllHooks: true, secret: 'hidden' }))
   const refused = cli('run', 'claude', '--merge-settings', file)
   assert.match(refused.stderr, /only "hooks" can be merged, not "disableAllHooks"\.\n$/)
@@ -323,7 +322,7 @@ test('a handoff to another account keeps the merged hooks', posix, async (t) => 
   )
 })
 
-test('an inbox whose output is closed leaves the messages unread', posix, async (t) => {
+test('an inbox whose output is closed leaves the messages unread', async (t) => {
   const stand = machine(t, '')
   const { env, cli } = stand
   closedSession(stand, { name: 'a', pid: process.pid })

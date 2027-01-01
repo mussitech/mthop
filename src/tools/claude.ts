@@ -38,13 +38,15 @@ export function mergedSettings(added: UserHooks): string {
 }
 
 export function claudeArgs(options: LaunchOptions): string[] {
-  const conflict = options.extraArgs.find((arg) =>
-    RESERVED_FLAGS.some((flag) => arg === flag || arg.startsWith(`${flag}=`)),
+  // The flag alone is repeated in the error: its value may hold a secret.
+  const conflict = RESERVED_FLAGS.find((flag) =>
+    options.extraArgs.some((arg) => arg === flag || arg.startsWith(`${flag}=`)),
   )
   if (conflict) {
-    const instead = conflict.startsWith('--settings')
-      ? ' To add hooks of your own: --merge-settings <file>, before the "--".'
-      : ''
+    const instead =
+      conflict === '--settings'
+        ? ' To add hooks of your own: --merge-settings <file>, before the "--".'
+        : ''
     throw new UserError(`mthop sets ${conflict} itself, so it cannot be passed on.${instead}`)
   }
 
