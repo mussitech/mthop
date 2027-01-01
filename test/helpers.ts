@@ -1,12 +1,11 @@
 import assert from 'node:assert/strict'
-import { mkdirSync, mkdtempSync, realpathSync, rmSync, statSync, writeFileSync } from 'node:fs'
+import { mkdirSync, mkdtempSync, rmSync, statSync, writeFileSync } from 'node:fs'
 import { tmpdir, userInfo } from 'node:os'
 import { join } from 'node:path'
 import { spawnSync } from 'node:child_process'
 import type { PassThrough } from 'node:stream'
 import { after, type TestContext } from 'node:test'
 import { Bus, type Session } from '../src/bus.ts'
-import { isInside } from '../src/private.ts'
 
 /** Windows does not delete open files, and a test closes its bus after its other cleanups. */
 const leftovers: string[] = []
@@ -34,13 +33,11 @@ export function temporaryDirectory(t: TestContext): string {
   return directory
 }
 
-/** Only the owner can get in: by its mode, or on Windows by being inside their own profile. */
+/**
+ * Only the owner can get in, by its mode. Windows has no modes: there the place of the data folder
+ * does that, which private.test.ts proves, so call this on POSIX only.
+ */
 export function assertPrivate(path: string): void {
-  if (process.platform === 'win32') {
-    const profile = realpathSync.native(userInfo().homedir)
-    assert.ok(isInside(profile, realpathSync.native(path)), path)
-    return
-  }
   const stats = statSync(path)
   assert.equal(stats.mode & 0o777, stats.isDirectory() ? 0o700 : 0o600, path)
 }

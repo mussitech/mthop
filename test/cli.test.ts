@@ -15,9 +15,9 @@ import { text } from 'node:stream/consumers'
 import { test, type TestContext } from 'node:test'
 import { setTimeout as sleep } from 'node:timers/promises'
 import { fileURLToPath } from 'node:url'
-import { MAX_PENDING } from '../src/bus.ts'
+import { Bus, MAX_PENDING, type Session } from '../src/bus.ts'
 import { ensureAgyShim } from '../src/tools/agy.ts'
-import { agyConversation, asked, temporaryDirectory } from './helpers.ts'
+import { agyConversation, asked, session, temporaryDirectory } from './helpers.ts'
 
 const CLI = fileURLToPath(new URL('../src/cli.ts', import.meta.url))
 
@@ -37,10 +37,13 @@ function machine(t: TestContext, script: string) {
   for (const tool of ['claude', 'agy']) {
     writeFileSync(join(bin, tool), `#!${process.execPath}\n${script}`)
     chmodSync(join(bin, tool), 0o755)
+    // Windows runs no shebang script. An empty program lets mthop find the tool there.
+    if (process.platform === 'win32') writeFileSync(join(bin, `${tool}.exe`), '')
   }
   const env: NodeJS.ProcessEnv = {
     ...process.env,
     HOME: home,
+    USERPROFILE: home,
     MTHOP_HOME: join(home, 'bus'),
     PATH: [bin, process.env['PATH']].join(delimiter),
     CLAUDE_CONFIG_DIR: '/leaked',
@@ -102,7 +105,7 @@ test('run never skips permissions unasked, and does not leak another account', p
   }
 })
 
-test('run explains what is wrong with its arguments', posix, (t) => {
+test('run explains what is wrong with its arguments', (t) => {
   const { cli, project } = machine(t, REPORT)
   const cases: [string[], RegExp][] = [
     [[], /Choose an account/],
@@ -165,14 +168,22 @@ test('resume continues the conversation on another account and leaves the origin
   assert.match(cli('peers').stdout, /api +offline +claude-work/)
 })
 
+/** Puts a closed session on the bus without starting its tool, which Windows could not do here. */
+function closedSession(
+  { project, home }: ReturnType<typeof machine>,
+  fields: Partial<Session>,
+): void {
+  const bus = new Bus(join(home, 'bus'))
+  bus.register(session({ cwd: project, pid: 0, ...fields }))
+  bus.close()
+}
+
 /** A closed agy session "api" with a saved conversation. */
-function agySession({ cli, env, project, home }: ReturnType<typeof machine>): void {
-  env['MTHOP_AGY_BRAIN'] = join(home, 'brain')
-  agyConversation(join(home, 'brain'), 'id', [asked(0, 'the request')])
-  cli('run', 'agy', '-p', project, '-n', 'api')
-  const db = new DatabaseSync(join(home, 'bus', 'bus.db'))
-  db.exec("UPDATE sessions SET conversation = 'id'")
-  db.close()
+function agySession(stand: ReturnType<typeof machine>): void {
+  const brain = join(stand.home, 'brain')
+  stand.env['MTHOP_AGY_BRAIN'] = brain
+  agyConversation(brain, 'id', [asked(0, 'the request')])
+  closedSession(stand, { name: 'api', account: 'agy', conversation: 'id' })
 }
 
 test('a move from agy needs a terminal, and says what to type in one', (t) => {
@@ -186,9 +197,10 @@ test('a move from agy needs a terminal, and says what to type in one', (t) => {
 })
 
 test('the error without a terminal repeats no prompt or argument, in both directions', (t) => {
-  const { cli, project } = machine(t, '')
-  cli('run', 'agy', '-p', project, '-n', 'api')
-  cli('run', 'claude', '-p', project, '-n', 'web')
+  const stand = machine(t, '')
+  const { cli } = stand
+  closedSession(stand, { name: 'api', account: 'agy' })
+  closedSession(stand, { name: 'web', account: 'claude' })
   for (const [name, on, account] of [
     ['api', 'work', 'claude-work'],
     ['web', 'agy', 'agy'],
@@ -215,27 +227,34 @@ function highlighted(output: string): (string | undefined)[] {
     .map((part) => part.split('\u001b[0m')[0])
 }
 
-test('a move starts nothing on Enter, and starts only on the explicit yes', (t) => {
+/** A machine with a closed agy session, asked in a terminal to move it to Claude. */
+function movingFromAgy(t: TestContext) {
   const stand = machine(
     t,
     `if (process.argv.some((arg) => arg.startsWith('--add-dir='))) console.log('started with a brief')`,
   )
-  const { cli, env, home } = stand
   agySession(stand)
   const answer = (input: string) =>
     spawnSync(process.execPath, ['--import', TERMINAL, CLI, 'resume', 'api', '--on', 'work'], {
-      env,
+      env: stand.env,
       input,
       encoding: 'utf8',
     })
+  return { ...stand, answer }
+}
 
+test('a move starts nothing on Enter', (t) => {
+  const { cli, home, answer } = movingFromAgy(t)
   const refused = answer('\r')
   assert.equal(refused.status, 130, refused.stderr)
   assert.deepEqual(highlighted(refused.stdout), ['Cancel'])
   assert.doesNotMatch(refused.stdout, /started with a brief/)
   assert.equal(existsSync(join(home, 'bus', 'briefs')), false)
   assert.match(cli('peers').stdout, /api +offline +agy/)
+})
 
+test('a move starts on the explicit yes', posix, (t) => {
+  const { cli, answer } = movingFromAgy(t)
   const accepted = answer('\u001b[B\r')
   assert.equal(accepted.status, 0, accepted.stderr)
   assert.deepEqual(highlighted(accepted.stdout), ['Cancel', 'Start claude-work with the brief'])

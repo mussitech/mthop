@@ -5,7 +5,14 @@ import { basename, join } from 'node:path'
 import { text as readAll } from 'node:stream/consumers'
 import { fileURLToPath } from 'node:url'
 import { parseArgs } from 'node:util'
-import { type Account, findAccounts, isClaudeHome, pickAccount, requireTool } from './accounts.ts'
+import {
+  type Account,
+  findAccounts,
+  isClaudeHome,
+  isScriptOnly,
+  pickAccount,
+  requireTool,
+} from './accounts.ts'
 import { Bus, EVERYONE, type Message, TERMINAL, toName } from './bus.ts'
 import { readConfig, writeConfig } from './config.ts'
 import { UserError } from './errors.ts'
@@ -17,6 +24,7 @@ import { renderOnce } from './monitor/render.ts'
 import { runMonitorTui } from './monitor/tui.ts'
 import type { FilterMode, SortKey, TimeWindow } from './monitor/types.ts'
 import { pick } from './picker.ts'
+import { resolveDataFolder } from './private.ts'
 import { render } from './prompts.ts'
 import { type Ended, needsBrief, providerOf, resume, resumeFromBrief, run } from './run.ts'
 import type { LaunchOptions } from './tools/tool.ts'
@@ -120,8 +128,11 @@ function table(rows: string[][]): string {
     .join('\n')
 }
 
+let dataFolder: string | undefined
+
+/** Resolved once, so that nothing swapped later on the way to it moves where the data goes. */
 function dataDirectory(): string {
-  return process.env['MTHOP_HOME'] ?? join(homedir(), '.mthop')
+  return (dataFolder ??= resolveDataFolder(process.env['MTHOP_HOME'] ?? join(homedir(), '.mthop')))
 }
 
 function openBus(): Bus {
@@ -415,13 +426,22 @@ async function accountsCommand(args: string[]): Promise<void> {
   if (found.length === 0) {
     throw new UserError('Neither claude nor agy is installed. Install one of them first.')
   }
-  const signedIn = await Promise.all(found.map(isSignedIn))
-  const rows = found.map(({ name, tool, home }, index) => [
-    name,
-    tool,
-    signedIn[index] ? 'yes' : `no: mthop login ${name}`,
-    home ? oneLine(home) : '(default)',
-  ])
+  // A tool that cannot be started is shown as such, and does not keep the others from the list.
+  const signedIn = await Promise.all(
+    found.map(async (account) =>
+      isScriptOnly(account.tool) ? undefined : await isSignedIn(account),
+    ),
+  )
+  const rows = found.map(({ name, tool, home }, index) => {
+    const answer = signedIn[index]
+    const state =
+      answer === undefined
+        ? `unknown: needs ${tool}.exe`
+        : answer
+          ? 'yes'
+          : `no: mthop login ${name}`
+    return [name, tool, state, home ? oneLine(home) : '(default)']
+  })
   print(table([['ACCOUNT', 'TOOL', 'SIGNED IN', 'DIRECTORY'], ...rows]))
   print('\nStart a session: mthop run <account>\nAdd an account:  mthop add <name>')
 }
@@ -430,7 +450,17 @@ async function usageCommand(args: string[]): Promise<void> {
   parseArgs({ args })
   const found = accounts()
   if (process.stderr.isTTY) process.stderr.write('Asking each tool, this takes a few seconds...\n')
-  const usage = await Promise.all(found.map((account) => readUsage(account)))
+  const scripts = new Set(found.map(({ tool }) => tool).filter(isScriptOnly))
+  for (const tool of scripts) {
+    process.stderr.write(
+      `mthop: ${tool} is only a script, which mthop does not run. Install ${tool}.exe to see its usage.\n`,
+    )
+  }
+  const usage = await Promise.all(
+    found.map(async (account) =>
+      scripts.has(account.tool) ? undefined : await readUsage(account),
+    ),
+  )
   const left = (limit: Limit | undefined) => (limit ? `${limit.percentLeft}%` : '-')
   const rows = found.flatMap(({ name }, index) =>
     (usage[index] ?? [{ name: 'unknown', limits: [] }]).map((group) => {

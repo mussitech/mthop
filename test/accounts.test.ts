@@ -68,6 +68,8 @@ test(
 
     // All of these lead into the project from where mthop runs, the last two without a drive letter.
     const relative = ['', '.', 'tools', `${project.slice(0, 2)}tools`, tools.slice(2)]
+    // Two separators with no server name after them are on the current drive too.
+    relative.push(String.raw`\\`, String.raw`\\\tools`)
     assert.equal(findTool('claude', relative.join(delimiter)), undefined)
     assert.equal(findTool('claude', `"${quoted}"`), join(quoted, 'claude.exe'))
   },

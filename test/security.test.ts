@@ -98,7 +98,9 @@ test('keeps its files private and leaves the directories of others alone', (t) =
     bus.close()
   })
   bus.register(session({ name: 'a' }))
-  for (const file of ['bus.db', 'bus.db-wal', 'bus.db-shm']) {
+  // Windows has no modes: private.test.ts covers where its data folder may be.
+  const files = process.platform === 'win32' ? [] : ['bus.db', 'bus.db-wal', 'bus.db-shm']
+  for (const file of files) {
     assertPrivate(join(own, file))
   }
   const other = join(root, 'other')

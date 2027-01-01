@@ -1,25 +1,50 @@
-import { lstatSync, realpathSync } from 'node:fs'
+import { existsSync, lstatSync, readdirSync, realpathSync } from 'node:fs'
 import { userInfo } from 'node:os'
 import { basename, dirname, join, resolve, win32 } from 'node:path'
 import { UserError } from './errors.ts'
 import { oneLine } from './text.ts'
 
 /**
- * Called before anything is read from or written to the data folder. POSIX modes keep it private,
- * so there is nothing to do there. They do nothing on Windows, where the folder has to be inside
- * the user's own profile instead: what is created there inherits an access list for that user,
- * SYSTEM and Administrators only. mthop does not read or change access lists, so sharing added by
- * hand to the profile, or to a folder in it, still applies.
+ * The path to use for the data folder. Everything in the folder must be reached through what this
+ * returns, never through `directory` again. POSIX modes keep the folder private, so there that is
+ * `directory` as given. They do nothing on Windows, where the folder has to be inside the user's own
+ * profile instead: what is created there inherits an access list for that user, SYSTEM and
+ * Administrators only. There the path returned is where `directory` really leads, so that a junction
+ * on the way, swapped later, moves nothing. mthop does not read or change access lists, so sharing
+ * added by hand to the profile, or to a folder in it, still applies. Not covered either: a volume
+ * mounted inside the profile, or a folder moved in with its old permissions.
  */
-export function assertDataFolder(directory: string): void {
-  if (process.platform !== 'win32') return
+export function resolveDataFolder(directory: string): string {
+  if (process.platform !== 'win32') return directory
   // Asked of the system: USERPROFILE, which homedir() reads, can be set by anything.
   const profile = userInfo().homedir
   const real = realLocation(resolve(directory))
-  if (real !== undefined && isInside(realpathSync.native(profile), real)) return
-  throw new UserError(
-    `${oneLine(directory)} is not a folder inside your Windows user folder (${oneLine(profile)}). mthop keeps its data only there, where other users cannot write. Change MTHOP_HOME.`,
-  )
+  if (real === undefined || !isInside(realpathSync.native(profile), real)) {
+    throw new UserError(
+      `${oneLine(directory)} is not a folder inside your Windows user folder (${oneLine(profile)}). mthop keeps its data only there, where other users cannot write. Change MTHOP_HOME.`,
+    )
+  }
+  refuseLinks(real)
+  return real
+}
+
+/**
+ * A junction or symlink in the data folder would take what is written through it elsewhere, out of
+ * the profile too. mthop makes none there, so any is refused, wherever it leads now.
+ */
+function refuseLinks(folder: string): void {
+  if (!existsSync(folder)) return
+  for (const entry of readdirSync(folder, { withFileTypes: true })) {
+    // The listing also calls other reparse points links. Only those are looked at again, because a
+    // file that SQLite is deleting cannot be.
+    if (!entry.isSymbolicLink()) continue
+    const path = join(folder, entry.name)
+    if (lstatSync(path, { throwIfNoEntry: false })?.isSymbolicLink()) {
+      throw new UserError(
+        `${oneLine(path)} is a link. mthop keeps no links in its data folder: remove it.`,
+      )
+    }
+  }
 }
 
 /** Whether a Windows path is somewhere under a folder. Both must already have their links resolved. */

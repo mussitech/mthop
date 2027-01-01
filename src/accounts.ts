@@ -38,7 +38,7 @@ function pathDirectories(path: string): string[] {
   // A quoted part of an entry may hold the ";" that otherwise ends one.
   return (path.match(/(?:"[^"]*"|[^;"])+/g) ?? [])
     .map((entry) => entry.replaceAll('"', ''))
-    .filter((directory) => /^(?:[a-z]:[\\/]|[\\/]{2})/i.test(directory))
+    .filter((directory) => /^(?:[a-z]:[\\/]|[\\/]{2}[^\\/])/i.test(directory))
 }
 
 /**
@@ -56,11 +56,21 @@ export function findTool(tool: Account['tool'], path: string): string | undefine
   return find(programEndings()) ?? (windows ? find(SCRIPTS) : undefined)
 }
 
+function isScript(file: string): boolean {
+  return process.platform === 'win32' && SCRIPTS.some((end) => file.toLowerCase().endsWith(end))
+}
+
+/** Whether the tool is installed only as a script, which mthop does not run. */
+export function isScriptOnly(tool: Account['tool']): boolean {
+  const file = findTool(tool, process.env['PATH'] ?? '')
+  return file !== undefined && isScript(file)
+}
+
 /** The same, for a tool that has to be there and that can be started. */
 export function requireTool(tool: Account['tool']): string {
   const file = findTool(tool, process.env['PATH'] ?? '')
   if (!file) throw new UserError(`${tool} is not installed, or not in your PATH.`)
-  if (process.platform === 'win32' && SCRIPTS.some((end) => file.toLowerCase().endsWith(end))) {
+  if (isScript(file)) {
     throw new UserError(
       `${oneLine(file)} is a script that only cmd.exe runs, which could take parts of a prompt for commands. Install ${tool} as a program (${tool}.exe).`,
     )

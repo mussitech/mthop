@@ -135,9 +135,8 @@ test('runUpdate handles up-to-date, ahead, --check, install, error and local che
     })
     assert.equal(code, 0)
     assert.equal(installed, false)
-    assert.deepEqual(log.stdout, [
-      'Update available: 0.1.5 -> 0.1.6. Run "mthop update" to install.',
-    ])
+    const command = process.platform === 'win32' ? 'npm install -g mthop@0.1.6' : 'mthop update'
+    assert.deepEqual(log.stdout, [`Update available: 0.1.5 -> 0.1.6. Run "${command}" to install.`])
   }
 
   // Refuses installing inside local git checkout

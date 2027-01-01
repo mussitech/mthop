@@ -149,7 +149,9 @@ export async function runUpdate(options: RunUpdateOptions): Promise<number> {
     return 0
   }
   if (options.checkOnly) {
-    out(`Update available: ${options.currentVersion} -> ${latest}. Run "mthop update" to install.`)
+    // On Windows "mthop update" refuses to run npm, so the command to type is npm's.
+    const command = process.platform === 'win32' ? `npm install -g mthop@${latest}` : 'mthop update'
+    out(`Update available: ${options.currentVersion} -> ${latest}. Run "${command}" to install.`)
     return 0
   }
   if (isLocalCheckout(options.packageRoot)) {

@@ -2,7 +2,7 @@ import { chmodSync, closeSync, existsSync, mkdirSync, openSync, readdirSync } fr
 import { join } from 'node:path'
 import { DatabaseSync, type SQLOutputValue } from 'node:sqlite'
 import { UserError } from './errors.ts'
-import { assertDataFolder } from './private.ts'
+import { resolveDataFolder } from './private.ts'
 import { isAlive, restartedSince } from './process.ts'
 import { oneLine, visible } from './text.ts'
 
@@ -211,16 +211,16 @@ export class Bus {
   readonly #db: DatabaseSync
 
   constructor(directory: string) {
-    assertDataFolder(directory)
-    const file = join(directory, 'bus.db')
+    const folder = resolveDataFolder(directory)
+    const file = join(folder, 'bus.db')
     // List first, then look for our files: another process may be creating the bus right now, and
     // whatever it had written by the time of the listing came after the file looked for.
-    const inUse = existsSync(directory) && readdirSync(directory).length > 0
-    if (inUse && !existsSync(file) && !existsSync(join(directory, 'config.json'))) {
-      throw new UserError(`${oneLine(directory)} belongs to something else. Change MTHOP_HOME.`)
+    const inUse = existsSync(folder) && readdirSync(folder).length > 0
+    if (inUse && !existsSync(file) && !existsSync(join(folder, 'config.json'))) {
+      throw new UserError(`${oneLine(folder)} belongs to something else. Change MTHOP_HOME.`)
     }
-    mkdirSync(directory, { recursive: true, mode: 0o700 })
-    chmodSync(directory, 0o700)
+    mkdirSync(folder, { recursive: true, mode: 0o700 })
+    chmodSync(folder, 0o700)
     // SQLite gives its side files the mode of the main one.
     closeSync(openSync(file, 'a', 0o600))
     chmodSync(file, 0o600)

@@ -1,7 +1,7 @@
 import { mkdirSync, readFileSync, renameSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { UserError } from './errors.ts'
-import { assertDataFolder } from './private.ts'
+import { resolveDataFolder } from './private.ts'
 
 /** Accounts added with `mthop add`: the config directory of each, by name. */
 export type ConfiguredAccounts = Record<string, string>
@@ -15,8 +15,7 @@ export interface Config {
 const FILE = 'config.json'
 
 export function readConfig(directory: string): Config {
-  assertDataFolder(directory)
-  const path = join(directory, FILE)
+  const path = join(resolveDataFolder(directory), FILE)
   let source: string
   try {
     source = readFileSync(path, 'utf8')
@@ -68,9 +67,9 @@ function isStringList(value: unknown): value is string[] {
 }
 
 export function writeConfig(directory: string, config: Config): void {
-  assertDataFolder(directory)
-  mkdirSync(directory, { recursive: true, mode: 0o700 })
-  const path = join(directory, FILE)
+  const folder = resolveDataFolder(directory)
+  mkdirSync(folder, { recursive: true, mode: 0o700 })
+  const path = join(folder, FILE)
   // Written aside and renamed, so a crash cannot leave half a file.
   const draft = `${path}.${process.pid}`
   writeFileSync(draft, `${JSON.stringify(config, null, 2)}\n`, { mode: 0o600 })

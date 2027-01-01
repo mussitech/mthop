@@ -28,7 +28,11 @@ test('delivers each message once, in order, only to its recipient', (t) => {
   assert.deepEqual(bus.receive('b'), [])
 })
 
-test('keeps the bus private to its owner', (t) => {
+const modes = {
+  skip: process.platform === 'win32' && 'Windows has no modes; private.test.ts covers the folder',
+}
+
+test('keeps the bus private to its owner', modes, (t) => {
   const directory = join(temporaryDirectory(t), 'bus')
   new Bus(directory).close()
   assertPrivate(directory)

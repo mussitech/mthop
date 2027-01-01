@@ -1,11 +1,23 @@
 import assert from 'node:assert/strict'
-import { rmdirSync, symlinkSync } from 'node:fs'
+import { mkdirSync, realpathSync, rmdirSync, symlinkSync } from 'node:fs'
 import { join } from 'node:path'
-import { test } from 'node:test'
+import { test, type TestContext } from 'node:test'
 import { Bus } from '../src/bus.ts'
 import { readConfig, writeConfig } from '../src/config.ts'
-import { isInside } from '../src/private.ts'
+import { isInside, resolveDataFolder } from '../src/private.ts'
 import { temporaryDirectory } from './helpers.ts'
+
+const windows = {
+  skip: process.platform !== 'win32' && 'POSIX modes keep the data folder private elsewhere',
+}
+
+function makeJunction(t: TestContext, target: string, junction: string): void {
+  symlinkSync(target, junction, 'junction')
+  // Takes away the link alone, so that the clean-up cannot reach what it leads to.
+  t.after(() => {
+    rmdirSync(junction)
+  })
+}
 
 test('tells what is inside a Windows profile from what only looks like it', () => {
   const profile = 'C:\\Users\\ana'
@@ -25,15 +37,11 @@ test('tells what is inside a Windows profile from what only looks like it', () =
 
 test(
   'on Windows, keeps no data outside the profile, through a junction or a changed USERPROFILE',
-  { skip: process.platform !== 'win32' && 'POSIX modes keep the data folder private elsewhere' },
+  windows,
   (t) => {
     const shared = process.env['PUBLIC'] ?? 'C:\\Users\\Public'
     const junction = join(temporaryDirectory(t), 'link')
-    symlinkSync(shared, junction, 'junction')
-    // Takes away the link alone, so that the clean-up cannot reach what it leads to.
-    t.after(() => {
-      rmdirSync(junction)
-    })
+    makeJunction(t, shared, junction)
     // Each test file runs in its own process, so this needs no restoring.
     process.env['USERPROFILE'] = shared
     for (const directory of [join(shared, 'mthop-test'), join(junction, 'mthop-test')]) {
@@ -46,3 +54,23 @@ test(
     }
   },
 )
+
+test('on Windows, uses where a junction to the data folder really leads', windows, (t) => {
+  const root = temporaryDirectory(t)
+  const target = join(root, 'target')
+  mkdirSync(target)
+  const junction = join(root, 'link')
+  makeJunction(t, target, junction)
+  assert.equal(resolveDataFolder(join(junction, 'data')), join(realpathSync.native(target), 'data'))
+})
+
+test('on Windows, refuses a link inside the data folder', windows, (t) => {
+  const root = temporaryDirectory(t)
+  const data = join(root, 'data')
+  new Bus(data).close()
+  const elsewhere = join(root, 'elsewhere')
+  mkdirSync(elsewhere)
+  makeJunction(t, elsewhere, join(data, 'briefs'))
+  assert.throws(() => new Bus(data), /is a link/)
+  assert.throws(() => readConfig(data), /is a link/)
+})
