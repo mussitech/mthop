@@ -85,6 +85,7 @@ Sessions:
                                  (on Windows, it names the npm command)
   mthop forget <session>...      Remove closed sessions from the list
   mthop forget --older <days> [--yes]  Remove those not used for that long
+  mthop forget --unused-since <ms> -- <session>...  Remove them unless one was used since
 
 Messages:
   mthop send <session> ${TEXT.padEnd(6)}    Send a message
@@ -821,13 +822,27 @@ async function forgetCommand(args: string[]): Promise<number> {
   const { values, positionals } = parseArgs({
     args,
     allowPositionals: true,
-    options: { older: { type: 'string' }, yes: { type: 'boolean', default: false } },
+    options: {
+      older: { type: 'string' },
+      yes: { type: 'boolean', default: false },
+      'unused-since': { type: 'string' },
+    },
   })
-  if ((values.older === undefined) === (positionals.length === 0)) {
-    throw new UserError('Usage: mthop forget <session>... | --older <days> [--yes]')
+  const since = values['unused-since']
+  if (
+    (values.older === undefined) === (positionals.length === 0) ||
+    (values.older !== undefined && since !== undefined)
+  ) {
+    throw new UserError(
+      'Usage: mthop forget [--unused-since <ms>] <session>... | --older <days> [--yes]',
+    )
+  }
+  // A later time, such as one in microseconds, would turn the check off.
+  if (since !== undefined && !(/^[1-9]\d*$/.test(since) && Number(since) <= Date.now())) {
+    throw new UserError('--unused-since takes a time in epoch milliseconds, not in the future.')
   }
   if (values.older === undefined) {
-    forgetSessions(openBus(), positionals)
+    forgetSessions(openBus(), positionals, since === undefined ? undefined : Number(since))
     return 0
   }
   const days = Number(values.older)
@@ -1259,8 +1274,11 @@ try {
   process.exitCode = await main(process.argv.slice(2))
 } catch (error) {
   if (!isUsageError(error)) throw error
-  // Programs that send as the user read the refusal as one line.
-  const why = process.argv[2] === 'user' ? oneLine(error.message) : visible(error.message)
+  // Programs that send as the user, or forget with a time, read the refusal as one line.
+  const program =
+    process.argv[2] === 'user' ||
+    (process.argv[2] === 'forget' && process.argv.some((arg) => arg.startsWith('--unused-since')))
+  const why = program ? oneLine(error.message) : visible(error.message)
   process.stderr.write(`mthop: ${why}\n`)
   process.exitCode = 1
 }
