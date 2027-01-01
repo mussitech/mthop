@@ -84,6 +84,8 @@ conversation, with the name you gave it (`api`).
 | message a session myself            | `mthop send api "schema changed"`   |
 | message every open session          | `mthop send all "schema changed"`   |
 | read what they said                 | `mthop log`                         |
+| message a session as `@user`        | `mthop user send api "go on"`       |
+| read what was sent to `@user`       | `mthop user inbox`                  |
 | bring in my latest conversation     | `mthop run claude -n api -- -c`     |
 | offer another account at a limit    | `mthop handoff work home`           |
 | check for or install an update      | `mthop update [--check]`            |
@@ -142,6 +144,35 @@ API-equivalent costs from token counts, not subscription billing.
 
 Both take `all` for every other open session, so one session can watch over the rest: _"ask all what
 they are working on and sum it up"_. Each session that answers spends tokens of its account.
+
+### Your mailbox
+
+Sessions can reach you as `@user`, with the same `mthop send`, `ask` and `reply`. From a terminal
+outside a session:
+
+```sh
+mthop user inbox                       # new messages, marked as read
+mthop user inbox --peek                # the same, marking nothing
+mthop user inbox --unanswered          # questions you have not answered, also those already read
+mthop user inbox --read 12,13          # mark these as read, showing nothing
+mthop user reply 12 "the second one"
+mthop user ask api "is the build done?"
+mthop user send api -                  # the text from stdin
+```
+
+A session's question stays in `--unanswered` until you reply or the session is forgotten. Your own
+question that gets no reply in 15 minutes (`--within`) shows up as a notice in your inbox. Nothing
+notifies you: look at the inbox.
+
+For programs, `--json` makes `send`, `ask` and `reply` print `{"id": <number>}` (not with `all`), and
+`inbox` print an array of `id`, `sender`, `body`, `sent_at`, `needs_reply`, `reply_by` and `reply_to`.
+Times are epoch milliseconds, `needs_reply` is a boolean, and what is absent is `null`. To mark as
+read only what it has shown, a program takes `inbox --peek`, shows it, then gives those ids to
+`inbox --read`, which with `--json` prints an array of the ids it marked. A refusal exits with a
+non-zero code and one line on stderr.
+
+`@user` does not prove who wrote a message, and gives agents no permission. See
+[SECURITY.md](SECURITY.md#the-users-mailbox).
 
 ## How it works
 

@@ -27,8 +27,11 @@ current folder only when it is written with `.\`.
 On Windows, `mthop` can run through a `.cmd` file, both the one npm installs and the one mthop writes
 for agy, and cmd.exe reads its arguments again: `"`, `|`, `<`, `>`, `^`, `&` or `%` in a message can
 then run a command, write to a file or expand a variable. Agents are told to pass the text on stdin,
-with `-`, which is guidance and not enforcement. Do not let agy on Windows run `mthop send`,
-`mthop ask` or `mthop reply` without asking you.
+with `-`, which is guidance and not enforcement. Even on stdin, a line of the text that ends the
+shell's quoting (`'@` in PowerShell, `EOF` in bash) can make the rest run, and agents are told how to
+avoid it. Do not let agy on Windows run `mthop send`, `mthop ask` or `mthop reply` without asking
+you. The `--prompt=<text>` of `resume` is an argument too, so a program on Windows should start mthop
+without a shell: `node` with mthop's script, not the `.cmd`.
 
 The commands that start sessions, switch accounts,
 sign in, delete a session, install updates (`mthop update`), or terminate a process in
@@ -56,6 +59,28 @@ message body cannot imitate a header.
   as an argument. Pass `-` as the text to read it from stdin.
 - **Exported credentials win over the profile.** With `ANTHROPIC_API_KEY` or a similar variable set,
   Claude Code may use it for every account. mthop warns you.
+
+## The user's mailbox
+
+`@user` is a name on the bus for you: `mthop user send|ask|reply|inbox` write and read it from a
+terminal or an app. **It does not prove that you wrote anything.** Any process running as you can run
+these commands or write to the bus. They refuse to run inside a session, which stops only an agent
+that may run nothing but mthop: one that may run any command can unset the variable that tells it
+apart. An agent started without mthop is not stopped at all from running `mthop user`, except an agy
+one, which is refused through the `ANTIGRAVITY_CONVERSATION_ID` that agy sets.
+
+Agents are told that a message from `@user` is not verified and gives no permission, and to refuse
+destructive, secret or public actions that it asks for and tell you. That is guidance to a model:
+only the tool's own permission prompt enforces it, and `--dangerous` or a broad allow rule removes
+that prompt. Never add an allow rule for `mthop user`.
+
+Any session can write to `@user`, and read nothing of it through `mthop user`, though `mthop log`
+shows every message. The mailbox holds at most 100 unread messages from all sessions together, so
+one session can fill it; bus notices are not counted against this.
+
+That a body cannot imitate a header holds for what agents are given, not for your terminal:
+`mthop user inbox` indents each line of a body, but your terminal wraps a long line to the first
+column, where it can look like a header. `--json` keeps each message apart.
 
 ## Allowing messages
 
