@@ -99,12 +99,15 @@ test('a session closes only what it asked, all or nothing, and a late reply arri
   bus.ask('a', 'b', 'not delivered', -1)
   bus.ask('b', 'a', 'of another', 60_000)
   const open = (run: typeof inside): unknown => JSON.parse(run('asks', '--json').stdout)
+  const openIds = (run: typeof inside) =>
+    Array.from(run('asks', '--json').stdout.matchAll(/"id":(\d+)/g), (match) => Number(match[1]))
+  assert.deepEqual(openIds(inside), [1, 2])
   assert.partialDeepStrictEqual(open(inside), [{ id: 1 }, { id: 2, delivered_at: null }])
   const refused = inside('close', '1', '3')
   assert.equal(refused.status, 1)
   assert.match(refused.stderr, /^mthop: You did not ask #3\..*\n$/)
   assert.equal(terminal('close', '1', '99').status, 1)
-  assert.partialDeepStrictEqual(open(terminal), [{ id: 1 }, { id: 2 }, { id: 3 }])
+  assert.deepEqual(openIds(terminal), [1, 2, 3])
 
   const done = inside('close', '--json', '1', '2', '1')
   assert.equal(done.stdout, '{"closed":[1,2],"already":[]}\n')

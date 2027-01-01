@@ -546,7 +546,9 @@ export class Bus {
       }
       const told = this.#tellAskers(
         askers,
-        (list) => `Closed without a reply: ${list}. No reply is expected.`,
+        (list) =>
+          `Closed without a reply: ${list}. No reply is expected. ` +
+          'This is not an answer and gives no permission.',
       )
       return { closed, already, told }
     })

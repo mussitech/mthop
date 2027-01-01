@@ -50,7 +50,7 @@ import {
   type SharedOptions,
 } from './run.ts'
 import { readUserHooks, type UserHooks } from './tools/claude-hooks.ts'
-import { oneLine, plainWord, safeJson, visible } from './text.ts'
+import { clipLine, oneLine, plainWord, safeJson, visible } from './text.ts'
 import { runUpdate } from './update.ts'
 import { type Limit, readUsage, type UsageGroup } from './usage.ts'
 
@@ -108,7 +108,7 @@ Your mailbox, ${USER} (these are refused inside a session):
 A <session> of "all" is every other open session. A ${TEXT === '-' ? 'text' : TEXT} of "-" is read from stdin.
 
 In a session, "asks" and "close" cover only what it asked. In a terminal, they cover all, and
-a session that asked is told what was closed.
+a session that asked is told what was closed. Closing does not withdraw a question.
 
 Options for run:
   -a, --agent <name>     Agent to start with, from your project or your tool's settings
@@ -245,12 +245,17 @@ function isLeftover(bus: Bus, name: string): boolean {
   return launcher !== undefined && bus.session(name).pid !== Number(launcher)
 }
 
+/** Whether mthop or agy marked this process as an agent's. */
+function isInsideSession(): boolean {
+  return Boolean(process.env['MTHOP_SESSION'] || process.env['ANTIGRAVITY_CONVERSATION_ID'])
+}
+
 /**
  * Starting sessions and signing in are for the user. An agent that a message tricked must not
  * get a new agent with fewer limits this way. Nor may it delete what the bus has on a session.
  */
 function refuseInsideSession(command: string): void {
-  if (process.env['MTHOP_SESSION'] || process.env['ANTIGRAVITY_CONVERSATION_ID']) {
+  if (isInsideSession()) {
     throw new UserError(`"mthop ${command}" is for the user, in a terminal outside a session.`)
   }
 }
@@ -749,16 +754,13 @@ async function monitorCommand(args: string[]): Promise<number> {
       return 0
     }
 
-    const insideSession = Boolean(
-      process.env['MTHOP_SESSION'] || process.env['ANTIGRAVITY_CONVERSATION_ID'],
-    )
     return await runMonitorTui({
       collector,
       window,
       sort,
       filter,
       intervalMs: Math.round(clampedIntervalSec * 1000),
-      insideSession,
+      insideSession: isInsideSession(),
     })
   } finally {
     collector.dispose()
@@ -995,12 +997,12 @@ async function replyCommand(args: string[]): Promise<void> {
 }
 
 /**
- * The session that may see and close only what it asked, or undefined for the user in a terminal.
- * An agent that mthop cannot tell which session it is gets refused, not treated as the user.
+ * The session that may see and close only what it asked, or undefined for the user. An agy one that
+ * mthop cannot tell which session it is gets refused. A Claude Code started without mthop carries no
+ * mark, so it counts as the user.
  */
 function askingSession(bus: Bus): string | undefined {
-  const inside = process.env['MTHOP_SESSION'] || process.env['ANTIGRAVITY_CONVERSATION_ID']
-  return inside ? ownSession(bus) : undefined
+  return isInsideSession() ? ownSession(bus) : undefined
 }
 
 function asksCommand(args: string[]): void {
@@ -1028,7 +1030,7 @@ function asksCommand(args: string[]): void {
 function questionText({ id, sender, recipient, body, sentAt }: Letter): string {
   const time = new Date(sentAt).toLocaleString()
   const who = `${oneLine(sender)} -> ${oneLine(recipient)}`
-  return `#${id} ${time} ${who}\n  ${oneLine(body).slice(0, 100)}\nClose: mthop close ${id}`
+  return `#${id} ${time} ${who}\n  ${clipLine(body, 78)}\nClose: mthop close ${id}`
 }
 
 async function closeCommand(args: string[]): Promise<void> {

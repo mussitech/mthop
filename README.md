@@ -186,7 +186,8 @@ mthop close 12 13                      # stop waiting, all of them or none
 ```
 
 A session sees and closes only what it asked. In a terminal outside a session you see and close all,
-and each session that asked is told. No reminder follows, and a late reply still arrives.
+and each session that asked is told. No reminder follows, and a late reply still arrives. Closing
+does not withdraw the question: the other session still gets it and may act on it.
 
 For programs, `asks --json` prints an array of `id`, `sender`, `recipient`, `body`, `sent_at`,
 `reply_by` and `delivered_at` (null while not delivered). `close --json` takes many ids in one call
@@ -221,8 +222,8 @@ your inbox. Nothing notifies you: look at the inbox.
 
 For programs, `--json` makes `send`, `ask` and `reply` print `{"id": <number>}` (not with `all`), and
 `inbox` print an array of `id`, `sender`, `body`, `sent_at`, `needs_reply`, `reply_by` and `reply_to`.
-Times are epoch milliseconds, `needs_reply` is a boolean, and what is absent is `null`. To mark as
-read only what it has shown, a program takes `inbox --peek`, shows it, then gives those ids to
+Times are epoch milliseconds, `needs_reply` is a boolean, and what is absent is `null`.
+`needs_reply` true with `reply_by` null is a closed question. To mark as read only what it has shown, a program takes `inbox --peek`, shows it, then gives those ids to
 `inbox --read`, which with `--json` prints an array of the ids it marked. A refusal exits with a
 non-zero code and one line on stderr.
 
@@ -261,23 +262,19 @@ Read the list before you confirm.
 
 `~/.mthop` is readable only by your user, mthop opens no network port, and the commands that start
 sessions, switch accounts, sign in or delete a session refuse to run inside a session. On Windows,
-file sharing can reach its pipe, and agy should not send messages without asking. But mthop is not a
-boundary between agents: a message can influence the agent that reads it, and what protects you
-is each tool's own permission system. Read
+file sharing can reach its pipe, and agy should not run `mthop send`, `ask`, `reply`, `asks` or
+`close` without asking. But mthop is not a boundary between agents: a message can influence the agent
+that reads it, and what protects you is each tool's own permission system. Read
 [SECURITY.md](SECURITY.md) before you use `--dangerous` or broad allow rules.
 
 To let Claude Code send messages without asking, allow only these, never `Bash(mthop:*)`:
 
 ```json
-[
-  "Bash(mthop peers)",
-  "Bash(mthop send:*)",
-  "Bash(mthop ask:*)",
-  "Bash(mthop reply:*)",
-  "Bash(mthop asks:*)",
-  "Bash(mthop close:*)"
-]
+["Bash(mthop peers)", "Bash(mthop send:*)", "Bash(mthop ask:*)", "Bash(mthop reply:*)"]
 ```
+
+Leave `asks` and `close` out: a Claude Code started without mthop counts as you there, and that rule
+would let it read and close every session's questions without asking.
 
 ## Alternatives
 
