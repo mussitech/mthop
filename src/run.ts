@@ -140,13 +140,16 @@ export function closedSession(bus: Bus, name: string): Session & { conversation:
   return { ...session, conversation }
 }
 
-/** Whether `resume` finds such a session, on an account that still exists. */
+/** Whether `resume` finds such a session, its account and its project folder. */
 export function isResumable(bus: Bus, name: string, accounts: Account[]): boolean {
   try {
-    pickAccount(accounts, closedSession(bus, name).account)
+    const session = closedSession(bus, name)
+    pickAccount(accounts, session.account)
+    resolveProject(session.cwd)
     return true
   } catch (error) {
-    if (error instanceof UserError) return false
+    // A folder that cannot be looked at stops `resume` too.
+    if (error instanceof UserError || (error instanceof Error && 'syscall' in error)) return false
     throw error
   }
 }

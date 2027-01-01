@@ -21,6 +21,10 @@ export interface UsageGroup {
 }
 
 const TIMEOUT_MS = 30_000
+/** The longest text of a tool that is kept, for the words of a reset and the name of a group. */
+const TEXT_LENGTH = 100
+/** A time that names its own zone. Any other would be read in the zone of this machine. */
+const ZONED_TIME = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}(?::\d{2}(?:\.\d+)?)?(?:Z|[+-]\d{2}:?\d{2})$/
 
 // Both are the tools' own commands. They start no model turn, and mthop sees no credentials.
 // Safe mode keeps the user's hooks and plugins from running just for this.
@@ -68,7 +72,9 @@ export function parseClaudeUsage(output: string, now = Date.now()): UsageGroup[]
     )
     if (!match) continue
     const window = match[1] === 'session' ? '5h' : 'week'
-    const resets = oneLine(match[3] ?? '')
+    // Only the first of each, so that an output with many lines costs nothing.
+    if (limits.some((limit) => limit.window === window)) continue
+    const resets = short(match[3] ?? '')
     limits.push({
       window,
       percentLeft: Math.max(0, 100 - Number(match[2])),
@@ -156,21 +162,26 @@ export function parseAgyUsage(output: string): UsageGroup[] {
     return []
   }
   return list(member(member(member(report, 'command'), 'data'), 'groups')).map((group) => ({
-    name: oneLine(string(member(group, 'name'))),
+    name: short(string(member(group, 'name'))),
     limits: list(member(group, 'buckets')).flatMap((bucket) => {
       const window = member(bucket, 'window')
       const left = member(bucket, 'remaining_fraction')
       if ((window !== '5h' && window !== 'weekly') || typeof left !== 'number') return []
-      const time = new Date(string(member(bucket, 'reset_time')))
+      const words = string(member(bucket, 'reset_time'))
+      const time = new Date(words)
       const known = !Number.isNaN(time.getTime())
       return {
         window: window === '5h' ? '5h' : 'week',
         percentLeft: Math.round(left * 100),
         resets: known ? formatTime(time) : '',
-        resetsAt: known ? time.getTime() : null,
+        resetsAt: known && ZONED_TIME.test(words) ? time.getTime() : null,
       }
     }),
   }))
+}
+
+function short(text: string): string {
+  return oneLine(text).slice(0, TEXT_LENGTH)
 }
 
 function formatTime(time: Date): string {

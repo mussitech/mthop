@@ -271,6 +271,10 @@ test('usage --json has an entry for an account that could not be read', posix, (
       error: 'the tool did not report its usage',
     },
   ])
+
+  const none = machine(t, 'process.exit(1)').cli('usage', '--json')
+  assert.equal(none.status, 1, none.stderr)
+  assert.match(none.stdout, /^\[\{"account":"claude",.*\}\]\n$/)
 })
 
 test('peers --json says what can be reopened, and nothing private', (t) => {
@@ -298,6 +302,13 @@ test('peers --json says what can be reopened, and nothing private', (t) => {
     { name: 'new', ...closed, ...idle, used_at: null },
     { name: 'open', ...closed, ...idle, status: 'online', pid: process.pid },
   ])
+
+  writeFileSync(join(home, 'bus', 'config.json'), '{')
+  const unread = cli('peers', '--json')
+  assert.equal(unread.status, 0, unread.stderr)
+  assert.equal(unread.stdout.match(/"resumable":null/g)?.length, 4)
+  assert.match(unread.stderr, /mthop: the accounts could not be read.*config\.json is not valid/)
+  assert.doesNotMatch(unread.stderr, /\n\s+at /)
 })
 
 test('resume --session takes a name, and never what looks like an option', posix, (t) => {
@@ -313,6 +324,15 @@ test('resume --session takes a name, and never what looks like an option', posix
   const resumed = cli('resume', '--session', 'api', 'web')
   assert.equal(resumed.status, 7, resumed.stderr)
   assert.match(resumed.stdout, /"--resume","abc".*"--","web"\]/)
+
+  const literal = cli('resume', '--session=api', '--prompt=--dangerous')
+  assert.equal(literal.status, 7, literal.stderr)
+  assert.match(literal.stdout, /"--","--dangerous"\]/)
+  assert.doesNotMatch(literal.stdout, /dangerously/)
+  const both = cli('resume', '--session=api', '--prompt=text', 'web')
+  assert.equal(both.status, 1)
+  assert.match(both.stderr, /not both/)
+  assert.equal(both.stdout, '')
 })
 
 test('a move from agy needs a terminal, and says what to type in one', (t) => {
