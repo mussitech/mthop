@@ -313,15 +313,20 @@ test('the cleanup of briefs removes what mthop left, not a folder of yours', pos
   const left = join(briefs, `${pid}-a1B2c3`)
   // Fits the name mthop gives, as `2026-client` does.
   const yours = join(briefs, `${pid}-client`)
+  // Only its first line tells your `brief.md` from one of mthop.
+  const alone = join(briefs, `${pid}-studio`)
   mkdirSync(left, { recursive: true })
-  writeFileSync(join(left, 'brief.md'), 'an old brief')
+  writeFileSync(join(left, 'brief.md'), '# Brief of the agy conversation of "api"\n')
   mkdirSync(yours)
   writeFileSync(join(yours, 'notes.md'), 'yours')
+  mkdirSync(alone)
+  writeFileSync(join(alone, 'brief.md'), 'yours')
   t.mock.method(process.stderr, 'write', () => true)
 
   const options = { dangerous: false, prompt: undefined, extraArgs: [] }
   await resumeFromBrief(bus, 'api', accounts, 'claude-a', options, () => Promise.resolve(true))
-  assert.deepEqual(readdirSync(briefs), [`${pid}-client`])
+  assert.deepEqual(readdirSync(briefs).sort(), [`${pid}-client`, `${pid}-studio`])
+  assert.equal(readFileSync(join(alone, 'brief.md'), 'utf8'), 'yours')
   assert.equal(readFileSync(join(yours, 'notes.md'), 'utf8'), 'yours')
 })
 
