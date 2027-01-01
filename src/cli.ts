@@ -823,14 +823,12 @@ function followTitle(bus: Bus, name: string, title: string | undefined): void {
     bus.rename(name, next)
     const additionalContext = `Your name on mthop is now "${next}".`
     const systemMessage = `mthop: this session is now "${next}".`
-    print(
-      JSON.stringify({ systemMessage, hookSpecificOutput: { hookEventName, additionalContext } }),
-    )
+    print(safeJson({ systemMessage, hookSpecificOutput: { hookEventName, additionalContext } }))
   } catch (error) {
     if (!(error instanceof UserError)) throw error
     const systemMessage = `mthop: ${error.message} This one is still "${name}".`
     const hookSpecificOutput = { hookEventName, sessionTitle: name }
-    print(JSON.stringify({ systemMessage, hookSpecificOutput }))
+    print(safeJson({ systemMessage, hookSpecificOutput }))
   }
 }
 

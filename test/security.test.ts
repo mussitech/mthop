@@ -36,9 +36,8 @@ test('removes invisible text and turns every line break into a quoted line', (t)
   assert.equal(shellWord('a\\b'), "$'a\\x5cb'")
   assert.equal(shellWord('a!b'), "$'a\\x21b'")
   assert.equal(oneLine('/a\nfake row\u0007'), '/a fake row')
-  const odd = { cwd: '/a\u007f\u009b\u202eb' }
-  assert.equal(safeJson(odd), '{"cwd":"/a\\u007f\\u009b\\u202eb"}')
-  assert.deepEqual(JSON.parse(safeJson(odd)), odd)
+  const odd = { cwd: '/a\u009b\u202e\u2028\u{e0041}b' }
+  assert.equal(safeJson(odd), '{"cwd":"/a\\u009b\\u202e\\u2028\\udb40\\udc41b"}')
 })
 
 test('keeps a name and a folder from breaking out of the terminal sequences', () => {

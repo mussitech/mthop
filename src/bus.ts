@@ -86,6 +86,7 @@ const EXTENSIONS = [
     old_name TEXT PRIMARY KEY,
     new_name TEXT
   ) STRICT;
+  CREATE INDEX IF NOT EXISTS renames_new_name ON renames (new_name);
   CREATE TRIGGER IF NOT EXISTS renames_on_start AFTER INSERT ON sessions BEGIN
     UPDATE renames SET new_name = NULL WHERE old_name = NEW.name;
   END;
