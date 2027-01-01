@@ -27,7 +27,7 @@ test('on Windows, the agy shim runs paths as written and leaves another file', W
   const quoted = (path: string) => `"${path.replaceAll('%', '%%')}"`
   assert.equal(
     readFileSync(target, 'utf8'),
-    `@echo off\r\nrem Managed by mthop so agy sessions can run mthop with a minimal PATH.\r\nsetlocal DisableDelayedExpansion\r\n${quoted(process.execPath)} ${quoted(cliPath)} %*\r\n`,
+    `@echo off\r\nrem Managed by mthop so agy sessions can run mthop with a minimal PATH.\r\nsetlocal DisableDelayedExpansion\r\n${quoted(process.execPath)} ${quoted(cliPath)} %* & call exit /b %%errorlevel%%\r\n`,
   )
   const ran = spawnSync('cmd.exe', ['/d', '/c', target, 'peers'], { encoding: 'utf8' })
   assert.equal(ran.stdout.trim(), 'peers', ran.stderr)

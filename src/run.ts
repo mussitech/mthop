@@ -372,6 +372,8 @@ async function start(
       MTHOP_HOME: bus.folder.path,
       MTHOP_SESSION: session.name,
       MTHOP_LAUNCHER: String(session.pid),
+      // Keeps cmd from running a `mthop.cmd` of the project's folder instead of the one on PATH.
+      ...(process.platform === 'win32' && { NoDefaultCurrentDirectoryInExePath: '1' }),
     })
   } catch (error) {
     restore()

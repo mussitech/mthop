@@ -157,9 +157,10 @@ Read the list before you confirm.
 
 ## Security
 
-`~/.mthop` is readable only by your user, nothing listens on the network, and the commands that start
-sessions, switch accounts, sign in or delete a session refuse to run inside a session. But mthop is
-not a boundary between agents: a message can influence the agent that reads it, and what protects you
+`~/.mthop` is readable only by your user, mthop opens no network port, and the commands that start
+sessions, switch accounts, sign in or delete a session refuse to run inside a session. On Windows,
+file sharing can reach its pipe, and agy should not send messages without asking. But mthop is not a
+boundary between agents: a message can influence the agent that reads it, and what protects you
 is each tool's own permission system. Read
 [SECURITY.md](SECURITY.md) before you use `--dangerous` or broad allow rules.
 

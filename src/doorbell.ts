@@ -25,6 +25,8 @@ import { isAlive } from './process.ts'
 /** macOS holds 104 bytes with the final zero, and a longer path would be cut short silently. */
 const MAX_PATH_BYTES = 103
 const KNOCK_MS = 100
+/** The least time between two looks that callers cause. */
+const RING_GAP_MS = 50
 /**
  * SQLite writes a commit to the log, syncs it, and only then lets readers see it, without writing
  * the log again. So a look that the watch started may be too early, and one more follows.
@@ -50,7 +52,7 @@ export interface Doorbell {
  * in any letter case. Another user who takes the name first leaves the listener without a pipe,
  * and one who connects to it causes a look.
  */
-export function address(directory: string, pid: number): string | null {
+function address(directory: string, pid: number): string | null {
   if (process.platform === 'win32') {
     const folder = createHash('sha256').update(directory.toLowerCase()).digest('hex').slice(0, 32)
     return `\\\\.\\pipe\\mthop-${folder}-${pid}`
@@ -128,13 +130,45 @@ async function sweep(folder: string): Promise<void> {
   }
 }
 
+/**
+ * Rings at once, then at most once in each gap, so that a flood of callers cannot keep the listener
+ * looking. A ring that comes during a gap is kept for its end.
+ */
+function spaced(onRing: () => void) {
+  let gap: NodeJS.Timeout | undefined
+  let kept = false
+  const ring = () => {
+    if (gap) {
+      kept = true
+      return
+    }
+    onRing()
+    gap = setTimeout(() => {
+      gap = undefined
+      if (!kept) return
+      kept = false
+      ring()
+    }, RING_GAP_MS)
+  }
+  return {
+    ring,
+    stop(): void {
+      clearTimeout(gap)
+    },
+  }
+}
+
 function serve(path: string, onRing: () => void): Promise<Server | undefined> {
   return new Promise((resolve) => {
+    const rings = spaced(onRing)
     const server = createServer((socket) => {
       // Whatever a caller sends is never read.
       socket.on('error', () => undefined)
       socket.destroy()
-      onRing()
+      rings.ring()
+    })
+    server.on('close', () => {
+      rings.stop()
     })
     server.on('error', () => {
       resolve(undefined)

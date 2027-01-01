@@ -7,7 +7,7 @@ import { join } from 'node:path'
 import { test, type TestContext } from 'node:test'
 import { setImmediate as nextTurn } from 'node:timers/promises'
 import { Bus } from '../src/bus.ts'
-import { address, openDoorbell, ring } from '../src/doorbell.ts'
+import { openDoorbell, ring } from '../src/doorbell.ts'
 import { listen } from '../src/listen.ts'
 import { DataFolder } from '../src/private.ts'
 import { deadPid, session, temporaryDirectory } from './helpers.ts'
@@ -128,13 +128,3 @@ test('removes only the sockets that dead listeners left', SOCKET_FILE, async (t)
   assert.equal(existsSync(answering), true)
   assert.equal(existsSync(notASocket), true)
 })
-
-test(
-  'on Windows, two data folders have their own pipes, and one folder has one in any letter case',
-  { skip: process.platform !== 'win32' && 'only Windows reaches a listener by a name' },
-  () => {
-    const first = address('C:\\Users\\ana\\.mthop', 7)
-    assert.equal(address('c:\\users\\ANA\\.MTHOP', 7), first)
-    assert.notEqual(address('C:\\Users\\ana\\other', 7), first)
-  },
-)

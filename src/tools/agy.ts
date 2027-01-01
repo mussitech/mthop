@@ -57,7 +57,9 @@ function shimFor(nodePath: string, cliPath: string): Shim | undefined {
   const lines = [
     `${CMD_HEADER} ${SHIM_PURPOSE}`,
     'setlocal DisableDelayedExpansion',
-    `${quoted(nodePath)} ${quoted(cliPath)} %*`,
+    // cmd reads a batch file by offset, and `listen` keeps this one open for hours: leaving on the
+    // same line keeps a rewrite meanwhile from running its tail. `call` reads the exit code late.
+    `${quoted(nodePath)} ${quoted(cliPath)} %* & call exit /b %%errorlevel%%`,
   ]
   return { file: 'mthop.cmd', header: CMD_HEADER, content: `${lines.join('\r\n')}\r\n` }
 }
