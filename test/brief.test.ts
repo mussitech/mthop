@@ -13,7 +13,7 @@ import { test, type TestContext } from 'node:test'
 import type { Account } from '../src/accounts.ts'
 import { MAX_BRIEF_CHARS, readAgyBrief, readBrief } from '../src/brief.ts'
 import { Bus } from '../src/bus.ts'
-import { resumeFromBrief } from '../src/run.ts'
+import { resumeFromBrief, run } from '../src/run.ts'
 import { introduction } from '../src/prompts.ts'
 import { agyArgs } from '../src/tools/agy.ts'
 import { DataFolder } from '../src/private.ts'
@@ -290,7 +290,7 @@ test('a move to agy changes nothing on no, and on yes says how to go back', posi
   assert.equal(statSync(join(home, 'bus', 'briefs')).mode & 0o777, 0o700)
 })
 
-test('a tool that closes before it has a conversation keeps the old one', posix, async (t) => {
+test('only Claude Code closing with no conversation keeps the old one', posix, async (t) => {
   const home = temporaryDirectory(t)
   const brain = join(home, 'brain')
   agyConversation(brain, 'old-id', [asked(0, 'the request')])
@@ -304,11 +304,14 @@ test('a tool that closes before it has a conversation keeps the old one', posix,
   t.after(() => {
     bus.close()
   })
+  const clock = t.mock.method(Date, 'now', () => 1000)
   bus.register(session({ name: 'api', account: 'agy', cwd: home, pid: 0, conversation: 'old-id' }))
+  clock.mock.restore()
   const unchanged = bus.session('api')
+  const agy: Account = { name: 'agy', tool: 'agy', home: undefined }
   const accounts: Account[] = [
     { name: 'claude-a', tool: 'claude', home: join(home, '.claude-a') },
-    { name: 'agy', tool: 'agy', home: undefined },
+    agy,
   ]
   const options = { dangerous: false, prompt: undefined, extraArgs: [] }
   const stderr = t.mock.method(process.stderr, 'write', () => true)
@@ -318,10 +321,26 @@ test('a tool that closes before it has a conversation keeps the old one', posix,
   )
   assert.equal(ended?.exitCode, 1)
   assert.deepEqual(bus.session('api'), unchanged)
-  assert.equal(bus.isOnline('api'), false)
+  assert.ok((bus.peers()[0]?.usedAt ?? 0) > 1000)
   const told = String(stderr.mock.calls.at(-1)?.arguments[0])
-  assert.match(told, /closed before it had a conversation, so "api" keeps its agy one/)
-  assert.doesNotMatch(told, /--new/)
+  assert.match(told, /closed before it reported a conversation, so "api" keeps the earlier one/)
+  // A hook of that run that writes late names a launcher which no longer has the session.
+  bus.recordConversation('api', 'late-id', null, undefined, process.pid)
+  assert.deepEqual(bus.session('api'), unchanged)
+
+  // agy may have had a conversation that it did not report, so the old one does not come back.
+  writeFileSync(join(home, 'agy'), `#!${process.execPath}\n`)
+  chmodSync(join(home, 'agy'), 0o755)
+  process.env['MTHOP_AGY_BIN'] = join(home, 'none')
+  await run(bus, {
+    ...options,
+    account: agy,
+    project: home,
+    name: 'api',
+    agent: undefined,
+    replace: true,
+  })
+  assert.equal(bus.hasConversation('api'), false)
 })
 
 test('the cleanup of briefs removes what mthop left, not a folder of yours', posix, async (t) => {
@@ -409,6 +428,7 @@ test(
     )
     assert.equal(ended?.exitCode, 3)
     const told = String(stderr.mock.calls.at(-1)?.arguments[0])
-    assert.match(told, /--conversation old-id\n.*could not be logged/)
+    assert.match(told, /--conversation old-id\n/)
+    assert.match(told, /could not be logged/)
   },
 )

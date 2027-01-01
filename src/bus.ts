@@ -301,10 +301,12 @@ export class Bus {
   }
 
   /**
-   * Returns how to put back what the name held, closed, for a session whose tool could not start or
-   * closed without a conversation. Messages are not touched.
+   * Returns how to put back what the name held, closed, for a session whose tool could not start or,
+   * with `ran`, closed before it reported a conversation. A tool that ran counts as a use. It says
+   * whether it did: not when another launcher has the name by now, or, with `ran`, a conversation
+   * arrived. Messages are not touched.
    */
-  register(session: Session): () => void {
+  register(session: Session): (ran: boolean) => boolean {
     const previous = this.#transaction(() => {
       const row = this.#get('SELECT * FROM sessions WHERE name = ?', session.name)
       // A session made before reserved names ignored case still opens under its name.
@@ -328,27 +330,32 @@ export class Bus {
         )
       return row
     })
-    return () => {
-      this.#restore(session, previous)
-    }
+    return (ran) => this.#restore(session, previous, ran)
   }
 
-  /** Does nothing when another launcher has the name by now. */
-  #restore({ name, pid }: Session, previous: Row | undefined): void {
-    this.#transaction(() => {
-      if (!this.#get('SELECT 1 FROM sessions WHERE name = ? AND pid = ?', name, pid)) return
+  #restore({ name, pid }: Session, previous: Row | undefined, ran: boolean): boolean {
+    return this.#transaction(() => {
+      const held = 'SELECT conversation FROM sessions WHERE name = ? AND pid = ?'
+      const row = this.#get(held, name, pid)
+      if (!row || (ran && row['conversation'] !== null)) return false
       if (!previous) {
         this.#db.prepare('DELETE FROM sessions WHERE name = ?').run(name)
-        return
+        return true
       }
       // It was not running. Its old pid may be this launcher's by now, which would show it online.
-      const closed = { ...previous, pid: 0, listener_pid: null }
+      const closed = {
+        ...previous,
+        pid: 0,
+        listener_pid: null,
+        ...(ran && { used_at: Date.now() }),
+      }
       // Replacing fires no delete trigger, so the old names that lead here stay.
       const columns = Object.keys(closed)
       const slots = columns.map(() => '?').join(', ')
       this.#db
         .prepare(`INSERT OR REPLACE INTO sessions (${columns.join(', ')}) VALUES (${slots})`)
         .run(...Object.values(closed))
+      return true
     })
   }
 
@@ -536,21 +543,25 @@ export class Bus {
     return `No session named "${oneLine(name)}"${why}`
   }
 
-  /** Remembers which conversation the session is in, so that it can be resumed. */
+  /**
+   * Remembers which conversation the session is in, so that it can be resumed. With `launcher`,
+   * only while that launcher still has the session.
+   */
   recordConversation(
     name: string,
     conversation: string,
     transcript: string | null,
     lastText?: string,
+    launcher?: number,
   ): void {
     // Passed back to the tool as an argument later, so it must not look like an option.
     if (!/^[a-z0-9][a-z0-9-]*$/i.test(conversation)) throw new UserError('Invalid conversation id.')
     const summary = lastText && oneLine(lastText).slice(0, 200)
     this.#db
       .prepare(
-        'UPDATE sessions SET limit_text = NULL, conversation = ?, transcript = ?, used_at = ?, last_text = coalesce(?, last_text) WHERE name = ?',
+        'UPDATE sessions SET limit_text = NULL, conversation = ?, transcript = ?, used_at = ?, last_text = coalesce(?, last_text) WHERE name = ? AND pid = coalesce(?, pid)',
       )
-      .run(conversation, transcript, Date.now(), summary || null, name)
+      .run(conversation, transcript, Date.now(), summary || null, name, launcher ?? null)
   }
 
   /** Whether starting a new session under this name would replace a saved conversation. */

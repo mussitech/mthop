@@ -103,7 +103,7 @@ export interface Ended {
   exitCode: number
   /** The launcher was told to stop, for example because the terminal closed. */
   killed: boolean
-  /** The tool closed before it had a conversation, so the name holds its earlier one again. */
+  /** Claude Code closed before it reported a conversation, so the name holds its earlier one. */
   keptEarlier?: boolean
 }
 
@@ -269,11 +269,7 @@ export async function resumeFromBrief(
     rmSync(folder, { recursive: true, force: true })
   }
 
-  if (ended.keptEarlier) {
-    const closed = `${TOOLS[account.tool]} closed before it had a conversation`
-    process.stderr.write(lined([`${closed}, so "${name}" keeps its ${old} one.`]))
-    return ended
-  }
+  if (ended.keptEarlier) return ended
 
   const { conversation } = bus.session(ended.name)
   const aside = toName(`${ended.name.slice(0, 56)}-${account.tool}`)
@@ -439,8 +435,10 @@ async function launch(
     conversation: session.conversation ?? undefined,
   })
   warnAboutSharedCredentials(account)
-  // Starting over under the name: its earlier conversation goes only once there is a new one.
-  const replaces = session.conversation === null && bus.hasConversation(session.name)
+  // Starting over in Claude Code, the earlier conversation goes only once a new one is reported. agy
+  // reports one only if its agent runs `mthop listen`, so no report does not mean it had none.
+  const replaces =
+    account.tool === 'claude' && session.conversation === null && bus.hasConversation(session.name)
   const restore = bus.register(session)
   const forget =
     account.tool === 'agy'
@@ -465,16 +463,21 @@ async function launch(
       ...(process.platform === 'win32' && { NoDefaultCurrentDirectoryInExePath: '1' }),
     })
   } catch (error) {
-    restore()
+    restore(false)
     forget?.(true)
     throw error
   }
   const name = bus.running(session.name, session.pid)?.name ?? session.name
-  const keptEarlier = replaces && name === session.name && !bus.hasConversation(name)
-  if (keptEarlier) restore()
-  else bus.end(name, session.pid)
+  // Not restored either when the session was renamed: the name it started under is no longer its.
+  const keptEarlier = replaces && restore(true)
+  if (!keptEarlier) bus.end(name, session.pid)
   // After the record: a killed launcher may have no terminal left, and writing to one can block.
   forget?.(!result.killed)
+  if (keptEarlier && !result.killed) {
+    process.stderr.write(
+      `mthop: Claude Code closed before it reported a conversation, so "${name}" keeps the earlier one.\n`,
+    )
+  }
   return { name, keptEarlier, ...result }
 }
 

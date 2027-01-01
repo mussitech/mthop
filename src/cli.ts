@@ -432,7 +432,8 @@ function briefQuestion(
  * Reopens a session that stopped at a limit where the user chooses, as often as that happens.
  * Like any resume, it starts without the earlier `--dangerous` and tool arguments. The hooks of
  * `--merge-settings` stay, as they were read when the command started. A limit of a conversation
- * that was kept because the new one never began is not this run's, so nothing is offered for it.
+ * that was kept because none was reported for the new one is not this run's, so nothing is offered
+ * for it.
  */
 async function followHandoffs(
   bus: Bus,
@@ -1158,12 +1159,15 @@ async function hookCommand(): Promise<number> {
     return 0
   }
   const conversation = field(input, 'session_id')
+  const launcher = process.env['MTHOP_LAUNCHER']
   if (conversation)
     bus.recordConversation(
       name,
       conversation,
       field(input, 'transcript_path') ?? null,
       field(input, 'last_assistant_message'),
+      // The launcher may have closed the session, or put its earlier one back, since the check above.
+      launcher === undefined ? undefined : Number(launcher),
     )
 
   // After a switch of account, Claude Code first asks whether to continue. A message taken
