@@ -26,8 +26,11 @@ export interface Doorbell {
   /**
    * Resolves at a ring, at a change of the bus, or after `ms`. A ring that came since the last
    * call resolves it at once, so nothing committed between a look and this wait is missed.
+   * Resolves false once the doorbell is closed, and then no further wait takes any time:
+   * whoever waits in a loop must stop there.
    */
-  wait(ms: number): Promise<void>
+  wait(ms: number): Promise<boolean>
+  /** Ends a pending wait, which resolves false, and leaves nothing that keeps the process alive. */
   close(): void
 }
 
@@ -200,18 +203,18 @@ export async function openDoorbell(directory: string): Promise<Doorbell> {
   const closeSocket = await openSocket(directory, ringing)
   return {
     wait(ms) {
-      if (closed) return Promise.resolve()
+      if (closed) return Promise.resolve(false)
       // What was committed before a new watch started would go unnoticed, so look right away.
       if (bus.follow()) rung = true
       if (rung) {
         rung = false
-        return Promise.resolve()
+        return Promise.resolve(true)
       }
       return new Promise((resolve) => {
         const done = () => {
           clearTimeout(timer)
           wake = undefined
-          resolve()
+          resolve(!closed)
         }
         const timer = setTimeout(done, ms)
         wake = done

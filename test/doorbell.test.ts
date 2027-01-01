@@ -68,7 +68,9 @@ test('a ring wakes the listener, even one that came before it waited', LIMIT, as
   // Nothing is written to the bus from here on, so only the socket can end the waits.
   const events = t.mock.method(Server.prototype, 'emit')
   await ring(directory, 'b')
-  await until(t, () => events.mock.calls.some((call) => call.arguments[0] === 'connection'))
+  // The mock types the name as that of the last overload of `emit` alone.
+  const emitted = () => events.mock.calls.map((call): string => call.arguments[0])
+  await until(t, () => emitted().includes('connection'))
   await doorbell.wait(NEVER_MS)
   const waiting = doorbell.wait(NEVER_MS)
   await ring(directory, 'b')

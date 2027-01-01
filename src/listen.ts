@@ -37,6 +37,7 @@ async function waitForMessages(
     // A turn started at a limit fails, and would take the messages with it.
     const messages = session.limit === null ? bus.receive(session.name) : []
     if (messages.length > 0) return messages
-    await (doorbell ? doorbell.wait(CHECK_MS) : sleep(POLL_MS))
+    if (!doorbell) await sleep(POLL_MS)
+    else if (!(await doorbell.wait(CHECK_MS))) return []
   }
 }
