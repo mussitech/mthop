@@ -39,5 +39,8 @@ test('on Windows, never tells an agent to pass a text as an argument', (t) => {
     assert.doesNotMatch(said, /mthop (ask|send|reply) \S+ (?!-)/)
     assert.match(said, /mthop reply \S+ -/)
   }
-  assert.match(introduction('b'), /straight or curly \([^)]*\u2019/)
+  const said = introduction('b')
+  for (const quote of ['\u2018', '\u2019', '\u201A', '\u201B']) {
+    assert.ok(said.includes(quote), `U+${quote.charCodeAt(0).toString(16)} is not named`)
+  }
 })

@@ -92,9 +92,9 @@ Messages:
   mthop log [-l <count>] [--json]  Show recent messages (default: 20)
 
 Your mailbox, ${USER} (these are refused inside a session):
-  mthop user send <session> <text> [--json]  Send as ${USER}
-  mthop user ask <session> <text> [--json] [--within <minutes>]  Ask as ${USER}
-  mthop user reply <id> <text> [--json]      Answer a message sent to ${USER}
+  mthop user send <session> ${TEXT.padEnd(6)} [--json]  Send as ${USER}
+  mthop user ask <session> ${TEXT.padEnd(6)} [--json] [--within <minutes>]  Ask as ${USER}
+  mthop user reply <id> ${TEXT.padEnd(6)} [--json]      Answer a message sent to ${USER}
   mthop user inbox [--json] [--peek]         Show new messages and mark them read (--peek: do not)
   mthop user inbox --unanswered [--json]     Show questions you have not answered, read or not
   mthop user inbox --read <ids> [--json]     Mark these as read, such as 3,4, and show no message
@@ -949,7 +949,10 @@ async function userCommand([action, ...args]: string[]): Promise<number> {
   }
   const within = withinMs(values.within ?? '15')
   const target = action === 'reply' ? '<id>' : '<name>'
-  const [address, body] = await addressAndText(positionals, `mthop user ${action} ${target} <text>`)
+  const [address, body] = await addressAndText(
+    positionals,
+    `mthop user ${action} ${target} ${TEXT}`,
+  )
   const bus = openBus()
   const post = (name: string) => {
     if (action === 'reply') return bus.reply(USER, messageId(name), body)
@@ -1013,7 +1016,8 @@ function inboxCommand(args: string[]): void {
 function letterText({ id, sender, body, sentAt, needsReply, replyTo }: Letter): string {
   const time = new Date(sentAt).toLocaleString()
   const about = replyTo === null ? '' : ` (about #${replyTo})`
-  const asks = needsReply ? `\nAnswer: mthop user reply ${id} '<text>'` : ''
+  const answer = TEXT === '-' ? TEXT : `'${TEXT}'`
+  const asks = needsReply ? `\nAnswer: mthop user reply ${id} ${answer}` : ''
   return `#${id} ${time} from ${oneLine(sender)}${about}\n  ${visible(body).replaceAll('\n', '\n  ')}${asks}`
 }
 
