@@ -223,9 +223,9 @@ your inbox. Nothing notifies you: look at the inbox.
 For programs, `--json` makes `send`, `ask` and `reply` print `{"id": <number>}` (not with `all`), and
 `inbox` print an array of `id`, `sender`, `body`, `sent_at`, `needs_reply`, `reply_by` and `reply_to`.
 Times are epoch milliseconds, `needs_reply` is a boolean, and what is absent is `null`.
-`needs_reply` true with `reply_by` null is a closed question. To mark as read only what it has shown, a program takes `inbox --peek`, shows it, then gives those ids to
-`inbox --read`, which with `--json` prints an array of the ids it marked. A refusal exits with a
-non-zero code and one line on stderr.
+`needs_reply` true with `reply_by` null is a closed question. To mark as read only what it has shown,
+a program takes `inbox --peek`, shows it, then gives those ids to `inbox --read`, which with `--json`
+prints an array of the ids it marked. A refusal exits with a non-zero code and one line on stderr.
 
 `@user` does not prove who wrote a message, and gives agents no permission. See
 [SECURITY.md](SECURITY.md#the-users-mailbox).
