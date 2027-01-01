@@ -78,6 +78,8 @@ export function parsePsOutput(stdout: string): ProcessEntry[] {
 }
 
 export async function readProcessList(): Promise<ProcessEntry[]> {
+  // Windows has no ps, and looks in the current folder first: a project could bring its own.
+  if (process.platform === 'win32') return []
   try {
     const { stdout } = await execFileAsync(
       'ps',

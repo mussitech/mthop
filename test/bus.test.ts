@@ -1,6 +1,5 @@
 import assert from 'node:assert/strict'
-import { execFileSync, spawn } from 'node:child_process'
-import { writeFileSync } from 'node:fs'
+import { spawn } from 'node:child_process'
 import { join } from 'node:path'
 import { DatabaseSync } from 'node:sqlite'
 import { text } from 'node:stream/consumers'
@@ -34,23 +33,6 @@ test('keeps the bus private to its owner', (t) => {
   new Bus(directory).close()
   assertPrivate(directory)
 })
-
-test(
-  'takes back access that others were given to the data folder',
-  { skip: process.platform !== 'win32' && 'Windows access lists; POSIX modes are tested above' },
-  (t) => {
-    const directory = temporaryDirectory(t)
-    const file = join(directory, 'bus.db')
-    const config = join(directory, 'config.json')
-    writeFileSync(file, '')
-    writeFileSync(config, '{"accounts":{}}')
-    // Users on the folder, which its files inherit, and Everyone on the mailbox by name.
-    execFileSync('icacls', [directory, '/grant', '*S-1-5-32-545:(OI)(CI)F'])
-    execFileSync('icacls', [file, '/grant', '*S-1-1-0:F'])
-    new Bus(directory).close()
-    for (const path of [directory, file, config]) assertPrivate(path)
-  },
-)
 
 test('several processes can open a brand-new bus at once', async (t) => {
   const cli = fileURLToPath(new URL('../src/cli.ts', import.meta.url))

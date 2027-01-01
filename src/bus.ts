@@ -1,8 +1,8 @@
-import { closeSync, existsSync, mkdirSync, openSync, readdirSync } from 'node:fs'
+import { chmodSync, closeSync, existsSync, mkdirSync, openSync, readdirSync } from 'node:fs'
 import { join } from 'node:path'
 import { DatabaseSync, type SQLOutputValue } from 'node:sqlite'
 import { UserError } from './errors.ts'
-import { makePrivate } from './private.ts'
+import { assertDataFolder } from './private.ts'
 import { isAlive, restartedSince } from './process.ts'
 import { oneLine, visible } from './text.ts'
 
@@ -211,6 +211,7 @@ export class Bus {
   readonly #db: DatabaseSync
 
   constructor(directory: string) {
+    assertDataFolder(directory)
     const file = join(directory, 'bus.db')
     // List first, then look for our files: another process may be creating the bus right now, and
     // whatever it had written by the time of the listing came after the file looked for.
@@ -219,10 +220,10 @@ export class Bus {
       throw new UserError(`${oneLine(directory)} belongs to something else. Change MTHOP_HOME.`)
     }
     mkdirSync(directory, { recursive: true, mode: 0o700 })
-    makePrivate(directory, 'directory')
+    chmodSync(directory, 0o700)
     // SQLite gives its side files the mode of the main one.
     closeSync(openSync(file, 'a', 0o600))
-    makePrivate(file, 'file')
+    chmodSync(file, 0o600)
     this.#db = new DatabaseSync(file, { timeout: BUSY_TIMEOUT_MS })
     useWriteAheadLog(this.#db)
     this.#transaction(() => {

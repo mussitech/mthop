@@ -46,3 +46,29 @@ test(
     assert.throws(() => requireTool('claude'), /only cmd\.exe runs/)
   },
 )
+
+test(
+  'on Windows, never takes a tool that the project brings along',
+  {
+    skip: process.platform !== 'win32' && 'drive letters and quoted PATH entries are Windows only',
+  },
+  (t) => {
+    const project = temporaryDirectory(t)
+    const tools = join(project, 'tools')
+    const quoted = join(temporaryDirectory(t), 'a;b')
+    for (const directory of [tools, quoted]) mkdirSync(directory)
+    for (const directory of [project, tools, quoted]) {
+      writeFileSync(join(directory, 'claude.exe'), '')
+    }
+    const before = process.cwd()
+    process.chdir(project)
+    t.after(() => {
+      process.chdir(before)
+    })
+
+    // All of these lead into the project from where mthop runs, the last two without a drive letter.
+    const relative = ['', '.', 'tools', `${project.slice(0, 2)}tools`, tools.slice(2)]
+    assert.equal(findTool('claude', relative.join(delimiter)), undefined)
+    assert.equal(findTool('claude', `"${quoted}"`), join(quoted, 'claude.exe'))
+  },
+)

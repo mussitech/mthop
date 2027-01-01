@@ -1,11 +1,12 @@
 import assert from 'node:assert/strict'
-import { mkdirSync, mkdtempSync, rmSync, statSync, writeFileSync } from 'node:fs'
-import { tmpdir } from 'node:os'
+import { mkdirSync, mkdtempSync, realpathSync, rmSync, statSync, writeFileSync } from 'node:fs'
+import { tmpdir, userInfo } from 'node:os'
 import { join } from 'node:path'
-import { execFileSync, spawnSync } from 'node:child_process'
+import { spawnSync } from 'node:child_process'
 import type { PassThrough } from 'node:stream'
 import { after, type TestContext } from 'node:test'
 import { Bus, type Session } from '../src/bus.ts'
+import { isInside } from '../src/private.ts'
 
 /** Windows does not delete open files, and a test closes its bus after its other cleanups. */
 const leftovers: string[] = []
@@ -20,7 +21,10 @@ function remove(directory: string): void {
 }
 
 export function temporaryDirectory(t: TestContext): string {
-  const directory = mkdtempSync(join(tmpdir(), 'mthop-'))
+  // On Windows mthop keeps data only inside the profile, wherever TEMP points.
+  const root =
+    process.platform === 'win32' ? join(userInfo().homedir, 'AppData', 'Local', 'Temp') : tmpdir()
+  const directory = mkdtempSync(join(root, 'mthop-'))
   if (process.platform === 'win32') leftovers.push(directory)
   else {
     t.after(() => {
@@ -30,38 +34,15 @@ export function temporaryDirectory(t: TestContext): string {
   return directory
 }
 
-/** Reads the access list without mthop's own code: my SID, the owner, then who is allowed in. */
-const READ_ACCESS = `
-$path = $env:MTHOP_TEST_PATH
-$kind = if ([System.IO.Directory]::Exists($path)) { [System.IO.Directory] } else { [System.IO.File] }
-$acl = $kind::GetAccessControl($path)
-$sid = [System.Security.Principal.SecurityIdentifier]
-[System.Security.Principal.WindowsIdentity]::GetCurrent().User.Value
-$acl.GetOwner($sid).Value
-$acl.GetAccessRules($true, $true, $sid) | Where-Object { $_.AccessControlType -eq 'Allow' } | ForEach-Object { $_.IdentityReference.Value }
-`
-
-/** Only the owner can get in, apart from SYSTEM and Administrators on Windows. */
+/** Only the owner can get in: by its mode, or on Windows by being inside their own profile. */
 export function assertPrivate(path: string): void {
-  if (process.platform !== 'win32') {
-    const stats = statSync(path)
-    assert.equal(stats.mode & 0o777, stats.isDirectory() ? 0o700 : 0o600, path)
+  if (process.platform === 'win32') {
+    const profile = realpathSync.native(userInfo().homedir)
+    assert.ok(isInside(profile, realpathSync.native(path)), path)
     return
   }
-  const env: NodeJS.ProcessEnv = { ...process.env, MTHOP_TEST_PATH: path }
-  // Inherited from PowerShell 7, it keeps Windows PowerShell from loading its own modules.
-  delete env['PSModulePath']
-  const encoded = Buffer.from(READ_ACCESS, 'utf16le').toString('base64')
-  const args = ['-NoProfile', '-NonInteractive', '-EncodedCommand', encoded]
-  const output = execFileSync('powershell.exe', args, { env, encoding: 'utf8' })
-  const [me = '', owner = '', ...allowed] = output.trim().split(/\r?\n/)
-  const trusted = [me, 'S-1-5-18', 'S-1-5-32-544']
-  assert.ok(allowed.includes(me), `${path}: no access for its user`)
-  assert.deepEqual(
-    [owner, ...allowed].filter((sid) => !trusted.includes(sid)),
-    [],
-    path,
-  )
+  const stats = statSync(path)
+  assert.equal(stats.mode & 0o777, stats.isDirectory() ? 0o700 : 0o600, path)
 }
 
 let second = 0

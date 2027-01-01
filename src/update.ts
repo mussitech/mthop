@@ -99,6 +99,14 @@ export function installVersion(version: string): Promise<number> {
   if (!isValidVersion(version)) {
     return Promise.reject(new UserError(`Invalid version "${oneLine(version)}".`))
   }
+  if (process.platform === 'win32') {
+    // npm is a script there, and a bare name is looked for in the current folder first.
+    return Promise.reject(
+      new UserError(
+        `mthop does not run npm on Windows. Update with: npm install -g mthop@${version}`,
+      ),
+    )
+  }
   return new Promise((resolve, reject) => {
     const child = spawn('npm', ['install', '-g', `mthop@${version}`], { stdio: 'inherit' })
     child.on('error', (error) => {

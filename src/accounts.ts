@@ -28,16 +28,27 @@ function programEndings(): string[] {
 }
 
 /**
+ * The directories of PATH that name one place wherever mthop runs. On Windows that takes a drive
+ * letter or a server: "\tools" is on whichever drive is current.
+ */
+function pathDirectories(path: string): string[] {
+  if (process.platform !== 'win32') {
+    return path.split(delimiter).filter((directory) => isAbsolute(directory))
+  }
+  // A quoted part of an entry may hold the ";" that otherwise ends one.
+  return (path.match(/(?:"[^"]*"|[^;"])+/g) ?? [])
+    .map((entry) => entry.replaceAll('"', ''))
+    .filter((directory) => /^(?:[a-z]:[\\/]|[\\/]{2})/i.test(directory))
+}
+
+/**
  * Where a tool is installed. Relative PATH entries are skipped: they would be looked up in
  * the project, which could then bring its own "claude". On Windows a program wins over a script
  * anywhere in PATH, and a script is returned only for `requireTool` to say why it cannot run.
  */
 export function findTool(tool: Account['tool'], path: string): string | undefined {
   const windows = process.platform === 'win32'
-  const directories = path
-    .split(delimiter)
-    .map((directory) => (windows ? directory.replace(/^"(.*)"$/, '$1') : directory))
-    .filter((directory) => isAbsolute(directory))
+  const directories = pathDirectories(path)
   const find = (endings: string[]) =>
     directories
       .flatMap((directory) => endings.map((ending) => join(directory, `${tool}${ending}`)))
