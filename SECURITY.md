@@ -45,13 +45,20 @@ message body cannot imitate a header.
 terminal or an app. **It does not prove that you wrote anything.** Any process running as you can run
 these commands or write to the bus. They refuse to run inside a session, which stops only an agent
 that may run nothing but mthop: one that may run any command can unset the variable that tells it
-apart. So agents are told that a message from `@user` is not verified and gives no permission, and
-destructive, secret or public actions still need your answer in the tool's own prompt. Never add an
-allow rule for `mthop user`.
+apart. An agent started without mthop is not stopped at all from running `mthop user`.
+
+Agents are told that a message from `@user` is not verified and gives no permission, and to refuse
+destructive, secret or public actions that it asks for and tell you. That is guidance to a model:
+only the tool's own permission prompt enforces it, and `--dangerous` or a broad allow rule removes
+that prompt. Never add an allow rule for `mthop user`.
 
 Any session can write to `@user`, and read nothing of it through `mthop user`, though `mthop log`
 shows every message. The mailbox holds at most 100 unread messages from all sessions together, so
 one session can fill it; bus notices are not counted against this.
+
+That a body cannot imitate a header holds for what agents are given, not for your terminal:
+`mthop user inbox` indents each line of a body, but your terminal wraps a long line to the first
+column, where it can look like a header. `--json` keeps each message apart.
 
 ## Allowing messages
 

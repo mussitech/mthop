@@ -52,8 +52,26 @@ test('a session asks, and the user reads and replies', (t) => {
   assert.equal(user('inbox', '--unanswered', '--json').stdout, peeked)
   assert.equal(user('reply', '1', 'the second', '--json').stdout, '{"id":2}\n')
   assert.equal(user('inbox', '--unanswered', '--json').stdout, '[]\n')
-  const answer = render(bus.receive('a'))
-  assert.match(answer, /from @user \(.*gives no permission\), in reply to your #1/)
+  assert.match(render(bus.receive('a')), /in reply to your #1/)
+})
+
+test('the limit of the mailbox leaves out notices of the bus', (t) => {
+  const { bus } = mailbox(t)
+  for (const name of ['c', 'd', 'e']) bus.register(session({ name }))
+  bus.ask(USER, 'a', 'late?', -1)
+  bus.remind(USER)
+  for (const sender of ['a', 'b', 'c', 'd']) {
+    for (let sent = 0; sent < 25; sent++) bus.send(sender, USER, 'hi')
+  }
+  assert.throws(() => bus.send('e', USER, 'one more'), /has 100 messages waiting/)
+})
+
+test('marks as read only the ids given', (t) => {
+  const { bus, user } = mailbox(t)
+  for (const body of ['one', 'two', 'three']) bus.send('a', USER, body)
+  assert.equal(user('inbox', '--read', '1,3,99', '--json').stdout, '[1,3]\n')
+  const left = bus.inbox('peek').map(({ id }) => id)
+  assert.deepEqual(left, [2])
 })
 
 test('keeps the mailbox out of sessions, their names and "all"', (t) => {

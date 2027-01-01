@@ -94,6 +94,7 @@ Your mailbox, ${USER} (these are refused inside a session):
   mthop user reply <id> <text> [--json]      Answer a message sent to ${USER}
   mthop user inbox [--json] [--peek]         Show new messages and mark them read (--peek: do not)
   mthop user inbox --unanswered [--json]     Show questions you have not answered, read or not
+  mthop user inbox --read <ids> [--json]     Mark these as read, such as 3,4, and show no message
 
 A <session> of "all" is every other open session. A <text> of "-" is read from stdin.
 
@@ -199,6 +200,8 @@ function resolveCwd(): string {
 /** The session this process belongs to, under its current name. Undefined outside a session. */
 function currentSession(bus: Bus): string | undefined {
   const name = process.env['MTHOP_SESSION']
+  // It is no session: what has it set must not post as the user.
+  if (name === USER) throw new UserError(`MTHOP_SESSION cannot be ${USER}.`)
   if (name) {
     const launcher = process.env['MTHOP_LAUNCHER']
     if (launcher === undefined) return name
@@ -895,14 +898,16 @@ async function askCommand(args: string[]): Promise<number> {
   const [recipient, body] = await addressAndText(positionals, 'mthop ask <name> <text>')
   const bus = openBus()
   const sender = ownSession(bus)
-  return await deliver(bus, sender, recipient, (name) =>
-    bus.ask(sender, name, body, within),
-  )
+  return await deliver(bus, sender, recipient, (name) => bus.ask(sender, name, body, within))
 }
 
 function withinMs(minutes: string): number {
-  if (!(Number(minutes) > 0)) throw new UserError('--within takes a number of minutes.')
-  return Number(minutes) * 60_000
+  const ms = Math.round(Number(minutes) * 60_000)
+  // The time to reply by must still be a date, which also leaves out what is not finite.
+  if (!(ms >= 1) || Number.isNaN(new Date(Date.now() + ms).getTime())) {
+    throw new UserError('--within takes a number of minutes.')
+  }
+  return ms
 }
 
 function messageId(reference: string): number {
@@ -965,8 +970,23 @@ function inboxCommand(args: string[]): void {
       json: { type: 'boolean', default: false },
       peek: { type: 'boolean', default: false },
       unanswered: { type: 'boolean', default: false },
+      read: { type: 'string' },
     },
   })
+  if (values.read !== undefined) {
+    if (values.peek || values.unanswered) {
+      throw new UserError('--read does not combine with --peek or --unanswered.')
+    }
+    const ids = values.read.split(',').map((reference) => {
+      if (!/^#?[1-9]\d*$/.test(reference)) {
+        throw new UserError(`"${reference}" is not a message id.`)
+      }
+      return messageId(reference)
+    })
+    const marked = openBus().markRead(ids)
+    if (values.json) print(safeJson(marked))
+    return
+  }
   const view = values.unanswered ? 'unanswered' : values.peek ? 'peek' : 'new'
   const letters = openBus().inbox(view)
   if (values.json) {

@@ -224,8 +224,9 @@ function toLetter(row: Row): Letter {
   return { ...toMessage(row), replyBy }
 }
 
-export function assertValidName(name: string): void {
-  if (!/^[a-z0-9][a-z0-9._-]{0,63}$/i.test(name) || RESERVED.includes(name)) {
+/** For a name that no session has yet, pass it in lower case as `reserved`: "All" is refused too. */
+export function assertValidName(name: string, reserved = name): void {
+  if (!/^[a-z0-9][a-z0-9._-]{0,63}$/i.test(name) || RESERVED.includes(reserved)) {
     throw new UserError(
       `Invalid session name "${oneLine(name)}": use up to 64 letters, digits, ".", "_" or "-" (${RESERVED.join(', ')} are reserved).`,
     )
@@ -301,12 +302,13 @@ export class Bus {
 
   /** Returns how to put back what the name held, for a session whose tool could not start. */
   register(session: Session): () => void {
-    assertValidName(session.name)
     const previous = this.#transaction(() => {
+      const row = this.#get('SELECT * FROM sessions WHERE name = ?', session.name)
+      // A session made before reserved names ignored case still opens under its name.
+      assertValidName(session.name, row ? session.name : session.name.toLowerCase())
       if (this.isOnline(session.name)) {
         throw new UserError(`A session named "${session.name}" is already running.`)
       }
-      const row = this.#get('SELECT * FROM sessions WHERE name = ?', session.name)
       this.#db
         .prepare(
           'INSERT OR REPLACE INTO sessions (name, account, cwd, pid, agent, conversation, transcript, used_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?)',
@@ -356,7 +358,7 @@ export class Bus {
 
   /** Gives a session another name, and moves its messages along so that replies still arrive. */
   rename(from: string, to: string): void {
-    assertValidName(to)
+    assertValidName(to, to.toLowerCase())
     this.#transaction(() => {
       this.session(from)
       if (from === to) return
@@ -634,9 +636,11 @@ export class Bus {
       }
       this.#checkLimit(sender, 60_000, MAX_MESSAGES_PER_MINUTE, 'in a minute')
       this.#checkLimit(sender, 3_600_000, MAX_MESSAGES_PER_HOUR, 'in an hour')
+      // Notices of the bus do not fill the user's mailbox. No sender is empty.
       const pending = this.#get(
-        'SELECT count(*) AS total FROM messages WHERE recipient = ? AND delivered_at IS NULL',
+        'SELECT count(*) AS total FROM messages WHERE recipient = ? AND delivered_at IS NULL AND sender <> ?',
         recipient,
+        recipient === USER ? SYSTEM : '',
       )
       if (integer(pending ?? {}, 'total') >= MAX_PENDING) {
         const next = recipient === USER ? 'Tell your user here instead.' : 'Let it read them first.'
@@ -742,6 +746,21 @@ export class Bus {
       )
       .all(USER, USER)
       .map(toLetter)
+  }
+
+  /**
+   * Marks as delivered those of `ids` that are new in the user's mailbox, in one statement, and
+   * returns them, oldest first. The others are left alone.
+   */
+  markRead(ids: number[]): number[] {
+    return this.#db
+      .prepare(
+        `UPDATE messages SET delivered_at = ? WHERE recipient = ? AND delivered_at IS NULL
+         AND id IN (SELECT value FROM json_each(?)) RETURNING id`,
+      )
+      .all(Date.now(), USER, JSON.stringify(ids))
+      .map((row) => integer(row, 'id'))
+      .sort((a, b) => a - b)
   }
 
   /** Counts pending undelivered messages per recipient and overdue unanswered asks per sender. */
