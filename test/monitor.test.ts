@@ -678,8 +678,8 @@ function sampleSnapshot(): MonitorSnapshot {
           {
             name: '',
             limits: [
-              { window: '5h', percentLeft: 72, resets: '5pm' },
-              { window: 'week', percentLeft: 44, resets: 'Fri' },
+              { window: '5h', percentLeft: 72, resets: '5pm', resetsAt: null },
+              { window: 'week', percentLeft: 44, resets: 'Fri', resetsAt: null },
             ],
           },
         ],

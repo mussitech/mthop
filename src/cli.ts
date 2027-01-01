@@ -8,6 +8,7 @@ import { parseArgs } from 'node:util'
 import {
   type Account,
   findAccounts,
+  findTool,
   isClaudeHome,
   isScriptOnly,
   pickAccount,
@@ -32,6 +33,7 @@ import {
   type Ended,
   needsBrief,
   providerOf,
+  resumableCheck,
   resume,
   resumeFromBrief,
   run,
@@ -39,7 +41,7 @@ import {
 import type { LaunchOptions } from './tools/tool.ts'
 import { oneLine, plainWord, safeJson, visible } from './text.ts'
 import { runUpdate } from './update.ts'
-import { type Limit, readUsage } from './usage.ts'
+import { type Limit, readUsage, type UsageGroup } from './usage.ts'
 
 const HELP = `mthop - let the coding agents on this machine message each other
 
@@ -53,7 +55,7 @@ Accounts:
   mthop accounts                 List them
   mthop add <name> [--dir <path>]  Add a Claude account (default: ~/.claude-<name>)
   mthop login <account>          Sign in again
-  mthop usage                    See how much of each plan is left
+  mthop usage [--json]           See how much of each plan is left
   mthop handoff                  Show what is offered when a session stops at a limit
   mthop handoff <account> <other>...  Offer these accounts (off by default)
   mthop handoff <account> --off  Stop offering
@@ -62,6 +64,7 @@ Sessions:
   mthop run <account> [options] [prompt] [-- <tool arguments>]
   mthop resume                   Choose a session of this folder and reopen it
   mthop resume <session> [options] [prompt] [-- <tool arguments>]
+  mthop resume --session <session> [options] [prompt] [--prompt=<text>] [-- <tool arguments>]
   mthop rename <session> <name>  Rename a session (in an open Claude Code one: /rename)
   mthop peers [--json]           List them, open or closed
   mthop monitor [--once] [--json] [-w 15m|1h|today|session] [-s burn|context|idle|ram|name] [-f all|active|alerts] [--interval <sec>] [--no-quota]
@@ -86,6 +89,9 @@ Options for run:
       --dangerous        Skip the tool's permission prompts
 
 Options for resume:
+      --session <name>   Name the session here, so that no word is taken as its name
+      --prompt <text>    The prompt, instead of words. Programs: give --session=<name> and
+                         --prompt=<text> as one argument each, so that neither is read as an option
       --on <account>     Continue on another account. Between Claude Code and agy, asks first
                          and starts a new conversation with a brief of the old one
       --all              Choose among the sessions of every folder
@@ -312,13 +318,22 @@ async function resumeCommand(args: string[]): Promise<number> {
       on: { type: 'string' },
       all: { type: 'boolean', default: false },
       dangerous: { type: 'boolean', default: false },
+      session: { type: 'string' },
+      prompt: { type: 'string' },
     },
   })
+  const { session } = values
+  // A name starts with a letter or a digit, so what looks like an option is refused here.
+  if (session !== undefined) assertValidName(session)
+  const [given, ...words] = session === undefined ? positionals : [session, ...positionals]
+  if (values.prompt !== undefined && words.length > 0) {
+    throw new UserError('Give the prompt with --prompt or as words, not both.')
+  }
   const bus = openBus()
-  const [given, ...prompt] = positionals
   const name = given ?? (await chooseSession(bus, values.all))
   if (!name) return CANCELLED_EXIT_CODE
-  const options = { dangerous: values.dangerous, prompt: prompt.join(' ') || undefined, extraArgs }
+  const prompt = (values.prompt ?? words.join(' ')) || undefined
+  const options = { dangerous: values.dangerous, prompt, extraArgs }
   const { on } = values
   let ended: Ended | undefined
   if (on !== undefined && needsBrief(bus, name, accounts(), on)) {
@@ -468,9 +483,20 @@ async function accountsCommand(args: string[]): Promise<void> {
   print('\nStart a session: mthop run <account>\nAdd an account:  mthop add <name>')
 }
 
-async function usageCommand(args: string[]): Promise<void> {
-  parseArgs({ args })
-  const found = accounts()
+/** The accounts, or undefined with a warning, for output that a program needs without them too. */
+function readableAccounts(consequence: string): Account[] | undefined {
+  try {
+    return accounts()
+  } catch (error) {
+    const why = error instanceof Error ? oneLine(error.message) : 'unknown error'
+    process.stderr.write(`mthop: the accounts could not be read, so ${consequence}: ${why}\n`)
+    return undefined
+  }
+}
+
+async function usageCommand(args: string[]): Promise<number> {
+  const { values } = parseArgs({ args, options: { json: { type: 'boolean', default: false } } })
+  const found = values.json ? (readableAccounts('no usage is listed') ?? []) : accounts()
   if (process.stderr.isTTY) process.stderr.write('Asking each tool, this takes a few seconds...\n')
   const scripts = new Set(found.map(({ tool }) => tool).filter(isScriptOnly))
   for (const tool of scripts) {
@@ -478,14 +504,21 @@ async function usageCommand(args: string[]): Promise<void> {
       `mthop: ${tool} is only a script, which mthop does not run. Install ${tool}.exe to see its usage.\n`,
     )
   }
-  const usage = await Promise.all(
-    found.map(async (account) =>
-      scripts.has(account.tool) ? undefined : await readUsage(account),
-    ),
+  const readings = await Promise.all(
+    found.map(async (account) => {
+      const reading = scripts.has(account.tool) ? undefined : readUsage(account)
+      // It rejects for a tool that cannot be started. In JSON that is only this account's error.
+      const groups = await (values.json ? reading?.catch(() => undefined) : reading)
+      return { account, groups, readAt: Date.now() }
+    }),
   )
+  if (values.json) {
+    print(safeJson(readings.flatMap(usageEntries)))
+    return readings.some(({ groups }) => groups) ? 0 : 1
+  }
   const left = (limit: Limit | undefined) => (limit ? `${limit.percentLeft}%` : '-')
-  const rows = found.flatMap(({ name }, index) =>
-    (usage[index] ?? [{ name: 'unknown', limits: [] }]).map((group) => {
+  const rows = readings.flatMap(({ account: { name }, groups }) =>
+    (groups ?? [{ name: 'unknown', limits: [] }]).map((group) => {
       const short = group.limits.find((limit) => limit.window === '5h')
       const week = group.limits.find((limit) => limit.window === 'week')
       const label = group.name ? `${name} (${group.name})` : name
@@ -493,6 +526,57 @@ async function usageCommand(args: string[]): Promise<void> {
     }),
   )
   print(table([['ACCOUNT', '5H LEFT', 'WEEK LEFT', 'WEEK RESETS'], ...rows]))
+  return 0
+}
+
+/** What `usage --json` prints for one limit, or for an account or group with none known. */
+interface UsageEntry {
+  account: string
+  tool: Account['tool']
+  group: string
+  window: Limit['window'] | null
+  percent_left: number | null
+  resets: string
+  resets_at: number | null
+  read_at: number
+  error: string | null
+}
+
+function usageEntries({
+  account: { name, tool },
+  groups,
+  readAt,
+}: {
+  account: Account
+  groups: UsageGroup[] | undefined
+  readAt: number
+}): UsageEntry[] {
+  const entry = { account: name, tool, read_at: readAt }
+  const none = { window: null, percent_left: null, resets: '', resets_at: null }
+  if (!groups) {
+    // In words of mthop: what the tool printed may hold anything.
+    const error = isScriptOnly(tool)
+      ? 'the tool is only a script, which mthop does not run'
+      : findTool(tool, process.env['PATH'] ?? '') === undefined
+        ? 'the tool is not installed'
+        : 'the tool did not report its usage'
+    return [{ ...entry, ...none, group: '', error }]
+  }
+  return groups.flatMap((group): UsageEntry[] => {
+    if (group.limits.length === 0) {
+      const error = 'the tool reported no known limit of this group'
+      return [{ ...entry, ...none, group: group.name, error }]
+    }
+    return group.limits.map((limit) => ({
+      ...entry,
+      group: group.name,
+      window: limit.window,
+      percent_left: limit.percentLeft,
+      resets: limit.resets,
+      resets_at: limit.resetsAt,
+      error: null,
+    }))
+  })
 }
 
 async function addCommand(args: string[]): Promise<number> {
@@ -613,8 +697,21 @@ function peersCommand(args: string[]): void {
   const bus = openBus()
   const peers = bus.peers()
   if (values.json) {
-    // Agents read this, so it leaves out what other sessions said and where that is saved.
-    const list = peers.map(({ name, status, account, cwd }) => ({ name, status, account, cwd }))
+    // Agents read this, so it leaves out what other sessions said and where that is saved, what the
+    // tool said at a limit, and the ids of conversations.
+    const found = readableAccounts('"resumable" is null')
+    const resumable = found && resumableCheck(bus, found)
+    const list = peers.map(({ name, status, account, cwd, agent, pid, usedAt, limit }) => ({
+      name,
+      status,
+      account,
+      cwd,
+      agent,
+      pid: status === 'offline' ? null : pid,
+      used_at: usedAt > 0 ? usedAt : null,
+      limited: limit !== null,
+      resumable: resumable ? resumable(name) : null,
+    }))
     print(safeJson(list))
     return
   }
@@ -912,8 +1009,7 @@ async function main([command, ...args]: string[]): Promise<number> {
       await accountsCommand(args)
       return 0
     case 'usage':
-      await usageCommand(args)
-      return 0
+      return await usageCommand(args)
     case 'add':
       return await addCommand(args)
     case 'login':

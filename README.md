@@ -87,6 +87,22 @@ conversation, with the name you gave it (`api`).
 | offer another account at a limit    | `mthop handoff work home`           |
 | check for or install an update      | `mthop update [--check]`            |
 
+For programs, `mthop usage --json` prints one entry per account, group and window, with
+`percent_left` and `resets_at` in epoch milliseconds (`null` when the tool did not say it
+unambiguously). An account that could not be read, or a group with no known limit, has one entry with
+an `error`. The command exits with 1 when no account could be read, and still prints the array.
+`mthop peers --json` also says each session's `agent`, `pid`, `used_at`, and whether it is `limited`
+or `resumable` (`boolean | null`: `null` when the accounts cannot be read). Both print only JSON on
+stdout, and warnings on stderr. New fields may be added to either output; existing ones keep their
+name and meaning. `pid` is the mthop launcher of the session: check that the process is still mthop
+before you send it a signal.
+
+To reopen a session from a program, give `--session=<name>` and `--prompt=<text>`, each as one
+argument. The text of `--prompt` is taken literally, even when it looks like an option, and it cannot
+be combined with a prompt in words. The tool itself still interprets it: a leading `/` may be a
+command there. Without `--prompt`, the words that are not options are the prompt (after the session
+name, unless `--session` gave it).
+
 `claude-work` can be written `work`. Anything after `--` goes to the tool:
 `mthop run claude -- --model opus`. `mthop --help` has every option.
 
