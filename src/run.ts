@@ -15,6 +15,7 @@ import { type Account, accountEnvironment, pickAccount, requireTool } from './ac
 import { type Brief, briefPrompt, readAgyBrief, readBrief } from './brief.ts'
 import { type Bus, type Session, toName } from './bus.ts'
 import { UserError } from './errors.ts'
+import { BRIEFS_FOLDER, MOVED_LOG } from './files.ts'
 import { isAlive, restartedSince } from './process.ts'
 import { identifyAgy } from './terminal.ts'
 import { agyArgs, ensureAgyShim } from './tools/agy.ts'
@@ -168,7 +169,7 @@ export async function resumeFromBrief(
 
   // The wait for the yes has no limit: what held when the folder was resolved may not hold now.
   bus.folder.refuseLinks()
-  const briefs = join(bus.folder.path, 'briefs')
+  const briefs = join(bus.folder.path, BRIEFS_FOLDER)
   mkdirSync(briefs, { recursive: true, mode: 0o700 })
   removeLeftovers(briefs)
   // Named after this launcher, to tell later whether it still runs, and unique to it.
@@ -184,7 +185,7 @@ export async function resumeFromBrief(
   // Always before saying it: writing to a lost terminal can block.
   const log = (said: string) => {
     bus.folder.refuseLinks()
-    const path = join(bus.folder.path, 'moved.log')
+    const path = join(bus.folder.path, MOVED_LOG)
     appendFileSync(path, `# ${new Date().toISOString()}\n${said}`, { mode: 0o600 })
   }
   const wayBack = (under: string) => [

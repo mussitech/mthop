@@ -12,6 +12,7 @@ Tests use stand-ins for the real tools, so they need no account.
 | ------------------- | -------------------------------------------------- |
 | `src/bus.ts`        | The mailbox: sessions, messages, limits            |
 | `src/private.ts`    | Where the data folder may be on Windows            |
+| `src/files.ts`      | The names of what is kept in the data folder       |
 | `src/listen.ts`     | Waiting for messages                               |
 | `src/doorbell.ts`   | Waking a listener as soon as a message is sent     |
 | `src/tools/`        | One adapter per tool: how to start it and wake it  |

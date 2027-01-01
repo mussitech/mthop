@@ -15,13 +15,18 @@ import {
 import { connect, createServer, type Server } from 'node:net'
 import { join } from 'node:path'
 import type { Bus } from './bus.ts'
+import { BUS_FILE, WAKE_FOLDER } from './files.ts'
 import type { DataFolder } from './private.ts'
 import { isAlive } from './process.ts'
 
-const FOLDER = 'wake'
 /** macOS holds 104 bytes with the final zero, and a longer path would be cut short silently. */
 const MAX_PATH_BYTES = 103
 const KNOCK_MS = 100
+/**
+ * SQLite writes a commit to the log, syncs it, and only then lets readers see it, without writing
+ * the log again. So a look that the watch started may be too early, and one more follows.
+ */
+const SETTLE_MS = 75
 
 export interface Doorbell {
   /**
@@ -39,7 +44,7 @@ export interface Doorbell {
 function address(directory: string, pid: number): string | null {
   // There is no socket on Windows yet: listeners there watch the bus and look in time.
   if (process.platform === 'win32') return null
-  const path = join(directory, FOLDER, `${pid}.sock`)
+  const path = join(directory, WAKE_FOLDER, `${pid}.sock`)
   return Buffer.byteLength(path) > MAX_PATH_BYTES ? null : path
 }
 
@@ -136,7 +141,7 @@ async function openSocket(
 ): Promise<(() => void) | undefined> {
   const path = address(directory, process.pid)
   if (!path) return undefined
-  const folder = join(directory, FOLDER)
+  const folder = join(directory, WAKE_FOLDER)
   try {
     mkdirSync(folder, { recursive: true, mode: 0o700 })
     if (!isOwnFolder(folder)) return undefined
@@ -162,7 +167,7 @@ async function openSocket(
 
 /** Watches the file that every commit writes to, for senders that do not ring. */
 function watchBus(directory: string, onChange: () => void) {
-  const file = join(directory, 'bus.db-wal')
+  const file = join(directory, `${BUS_FILE}-wal`)
   let watcher: FSWatcher | undefined
   let watched: string | undefined
   return {
@@ -201,7 +206,14 @@ export async function openDoorbell({ path: directory }: DataFolder): Promise<Doo
     if (wake) wake()
     else rung = true
   }
-  const bus = watchBus(directory, ringing)
+  let settle: NodeJS.Timeout | undefined
+  // Counted from the last write, and it only wakes: a look that writes nothing ends it here.
+  const changed = () => {
+    ringing()
+    clearTimeout(settle)
+    settle = setTimeout(ringing, SETTLE_MS)
+  }
+  const bus = watchBus(directory, changed)
   bus.follow()
   const closeSocket = await openSocket(directory, ringing)
   return {
@@ -225,6 +237,7 @@ export async function openDoorbell({ path: directory }: DataFolder): Promise<Doo
     },
     close() {
       closed = true
+      clearTimeout(settle)
       wake?.()
       bus.close()
       closeSocket?.()
@@ -242,7 +255,8 @@ export async function ring(bus: Bus, recipient: string): Promise<void> {
     if (pid === undefined) return
     const directory = bus.folder.path
     const path = address(directory, pid)
-    if (path && isOwnFolder(join(directory, FOLDER)) && entry(path)?.isSocket()) await knock(path)
+    if (path && isOwnFolder(join(directory, WAKE_FOLDER)) && entry(path)?.isSocket())
+      await knock(path)
   } catch {
     // The message is already on the bus.
   }

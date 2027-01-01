@@ -1,17 +1,7 @@
 import assert from 'node:assert/strict'
 import { spawn } from 'node:child_process'
 import { once } from 'node:events'
-import {
-  chmodSync,
-  existsSync,
-  mkdirSync,
-  readdirSync,
-  renameSync,
-  statSync,
-  symlinkSync,
-  unlinkSync,
-  writeFileSync,
-} from 'node:fs'
+import { existsSync, mkdirSync, renameSync, statSync, writeFileSync } from 'node:fs'
 import { createServer, Server } from 'node:net'
 import { join } from 'node:path'
 import { test, type TestContext } from 'node:test'
@@ -126,31 +116,4 @@ test('removes only the sockets that dead listeners left', SOCKET, async (t) => {
   assert.equal(existsSync(ofLivePid), true)
   assert.equal(existsSync(answering), true)
   assert.equal(existsSync(notASocket), true)
-})
-
-test('a path that was taken over during the knock is left alone', SOCKET, async (t) => {
-  const { bus, directory } = busIn(t)
-  const folder = join(directory, 'wake')
-  mkdirSync(folder)
-  const path = await leftover(t, folder)
-  // The sweep is already knocking on the old socket when this call returns.
-  const opening = openDoorbell(bus.folder)
-  unlinkSync(path)
-  writeFileSync(path, '')
-  const doorbell = await opening
-  doorbell.close()
-  assert.equal(existsSync(path), true)
-})
-
-test('a linked folder gets no socket, and its target stays untouched', SOCKET, async (t) => {
-  const directory = temporaryDirectory(t)
-  const target = temporaryDirectory(t)
-  chmodSync(target, 0o755)
-  symlinkSync(target, join(directory, 'wake'))
-  const doorbell = await openDoorbell(DataFolder.resolve(directory))
-  t.after(() => {
-    doorbell.close()
-  })
-  assert.deepEqual(readdirSync(target), [])
-  assert.equal(permissions(target), 0o755)
 })

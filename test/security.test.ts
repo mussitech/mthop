@@ -114,6 +114,19 @@ test('keeps its files private and leaves the directories of others alone', (t) =
   assert.equal(statSync(other).mode, mode)
 })
 
+test('opens a folder with only what mthop left there, and not one with anything else', (t) => {
+  const left = (...extra: string[]) => {
+    const folder = temporaryDirectory(t)
+    for (const name of ['wake', 'briefs']) mkdirSync(join(folder, name))
+    for (const name of ['bus.db-wal', 'moved.log', 'config.json.1', ...extra]) {
+      writeFileSync(join(folder, name), '')
+    }
+    return DataFolder.resolve(folder)
+  }
+  new Bus(left()).close()
+  assert.throws(() => new Bus(left('work.txt')), /belongs to something else/)
+})
+
 test('counts a process it may not signal as running, as inside a sandbox', (t) => {
   const bus = busWithTwoSessions(t)
   t.mock.method(process, 'kill', () => {
