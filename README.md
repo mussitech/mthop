@@ -127,7 +127,8 @@ the exit code is the tool's, which can also be 1 or 130. To check before it, rea
 `mthop peers --json`: it covers the saved conversation, closed state, own account, tool and project
 folder of the session, not the account given to `--on` or whether the conversation can be copied or
 read. Its tool check is for the tool of the session's own account, so it can be `false` while the move
-to the other tool still works.
+to the other tool still works (not for sessions of `agy` or the default `claude`: without their tool,
+their account is unknown).
 
 `run` has no `--prompt`, so a program must not pass it text from others as plain words: words that
 look like options are read as options, also after `--`, where they go to the tool.
@@ -203,8 +204,9 @@ mthop close 12 13                      # stop waiting, all of them or none
 
 A session sees and closes only what it asked. In a terminal outside a session you see and close all,
 and each session that asked is told. No reminder follows, and a late reply still arrives. Closing
-does not withdraw the question: the other session still gets it and may act on it. An overdue question
-stays an alert in `mthop monitor` until it is answered or closed.
+does not withdraw the question: the other session still gets it and may act on it. While the session
+that asked is open, an overdue question stays an alert in `mthop monitor` until it is answered or
+closed. `mthop asks` lists the others too.
 
 For programs, `asks --json` prints an array of `id`, `sender`, `recipient`, `body`, `sent_at`,
 `reply_by` and `delivered_at` (null while not delivered). `close --json` takes many ids in one call
