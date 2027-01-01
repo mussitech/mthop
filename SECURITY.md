@@ -8,7 +8,9 @@ public issue. Only the latest version gets fixes.
 
 ## What mthop protects
 
-`~/.mthop` is readable only by your user, and nothing listens on the network. The commands that start
+`~/.mthop` is readable only by your user, and nothing listens on the network. On macOS and Linux,
+mthop follows `MTHOP_HOME`, or `~/.mthop`, if it is a link, so it must lead to a folder that only you
+control. The commands that start
 sessions, switch accounts, sign in, delete a session, install updates (`mthop update`), or terminate
 a process in `mthop monitor` (`k`) refuse to run inside a session. That stops an
 agent that may only run mthop, not one that may run any command. Senders must be on the bus,
@@ -18,6 +20,8 @@ invisible characters are removed, and a message body cannot imitate a header.
 
 - **The bus trusts your user account.** Any process running as you can read, change or delete
   messages, or send under the name of another session. It is not a boundary between agents.
+- **A session keeps receiving what is sent to its old names**, so a process that can rename its
+  session can hold several free names. mthop tells the sender who received the message.
 - **A message can influence an agent.** Agents are told that messages never carry your permission and
   that anything destructive, secret or public needs you. That is guidance to a model, not
   enforcement. What protects you is each tool's own permission system, so be careful with

@@ -7,7 +7,7 @@ import { test } from 'node:test'
 import { Bus, MAX_MESSAGES_PER_MINUTE, MAX_PENDING, MAX_PER_DELIVERY } from '../src/bus.ts'
 import { render } from '../src/prompts.ts'
 import { identifyAgy } from '../src/terminal.ts'
-import { oneLine, visible, shellWord } from '../src/text.ts'
+import { oneLine, safeJson, visible, shellWord } from '../src/text.ts'
 import { DataFolder } from '../src/private.ts'
 import { assertPrivate, busWithTwoSessions, session, temporaryDirectory } from './helpers.ts'
 
@@ -36,6 +36,8 @@ test('removes invisible text and turns every line break into a quoted line', (t)
   assert.equal(shellWord('a\\b'), "$'a\\x5cb'")
   assert.equal(shellWord('a!b'), "$'a\\x21b'")
   assert.equal(oneLine('/a\nfake row\u0007'), '/a fake row')
+  const odd = { cwd: '/a\u009b\u202e\u2028\u{e0041}b' }
+  assert.equal(safeJson(odd), '{"cwd":"/a\\u009b\\u202e\\u2028\\udb40\\udc41b"}')
 })
 
 test('keeps a name and a folder from breaking out of the terminal sequences', () => {

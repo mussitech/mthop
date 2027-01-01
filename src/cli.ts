@@ -13,7 +13,7 @@ import {
   pickAccount,
   requireTool,
 } from './accounts.ts'
-import { Bus, EVERYONE, type Message, TERMINAL, toName } from './bus.ts'
+import { assertValidName, Bus, EVERYONE, type Message, TERMINAL, toName } from './bus.ts'
 import { readConfig, writeConfig } from './config.ts'
 import { UserError } from './errors.ts'
 import { offerHandoff, setHandoff } from './handoff.ts'
@@ -26,9 +26,17 @@ import type { FilterMode, SortKey, TimeWindow } from './monitor/types.ts'
 import { pick } from './picker.ts'
 import { DataFolder } from './private.ts'
 import { render } from './prompts.ts'
-import { type Ended, needsBrief, providerOf, resume, resumeFromBrief, run } from './run.ts'
+import {
+  closedSession,
+  type Ended,
+  needsBrief,
+  providerOf,
+  resume,
+  resumeFromBrief,
+  run,
+} from './run.ts'
 import type { LaunchOptions } from './tools/tool.ts'
-import { oneLine, plainWord } from './text.ts'
+import { oneLine, plainWord, safeJson, visible } from './text.ts'
 import { runUpdate } from './update.ts'
 import { type Limit, readUsage } from './usage.ts'
 
@@ -114,7 +122,12 @@ function print(line: string): void {
   process.stdout.write(`${line}\n`)
 }
 
-function table(rows: string[][]): string {
+/**
+ * Every cell is made safe for the terminal here, and kept on one line. Spaces stay as they are,
+ * because a cell can hold a command with a quoted name.
+ */
+function table(cells: string[][]): string {
+  const rows = cells.map((row) => row.map((cell) => visible(cell).replace(/[\n\t]/g, ' ')))
   const widths = (rows[0] ?? []).map((_, column) =>
     Math.max(...rows.map((row) => row[column]?.length ?? 0)),
   )
@@ -257,17 +270,25 @@ async function askAboutTakenName(
   const terminal = openTerminal()
   const saved = bus.peers().find((peer) => peer.name === name)
   if (!terminal || !saved) return 'refuse'
-  const details = [saved.account, saved.agent && `agent ${saved.agent}`, ago(saved.usedAt)]
+  const details = [
+    oneLine(saved.account),
+    saved.agent && `agent ${oneLine(saved.agent)}`,
+    ago(saved.usedAt),
+  ]
   const title = [
     `"${name}" already has a conversation (${details.filter(Boolean).join(', ')})`,
     ...(saved.lastText ? [`Last: ${saved.lastText.slice(0, 70)}`] : []),
   ]
   // Claude Code keeps a conversation's agent when it resumes it, whatever --agent says.
   const otherAgent = (agent ?? null) !== saved.agent
-  const keeps = otherAgent ? ` with ${saved.agent ? `agent ${saved.agent}` : 'no agent'}` : ''
+  const keeps = otherAgent
+    ? ` with ${saved.agent ? `agent ${oneLine(saved.agent)}` : 'no agent'}`
+    : ''
   const moves =
-    account.name === saved.account ? '' : ` on ${account.name}, which receives its whole history`
-  const starts = otherAgent && agent ? ` with agent ${agent}` : ''
+    account.name === saved.account
+      ? ''
+      : ` on ${oneLine(account.name)}, which receives its whole history`
+  const starts = otherAgent && agent ? ` with agent ${oneLine(agent)}` : ''
   const restart = {
     value: 'replace',
     label: `Start a new one${starts}, and leave the old one in its history`,
@@ -298,17 +319,15 @@ async function resumeCommand(args: string[]): Promise<number> {
   if (!name) return CANCELLED_EXIT_CODE
   const options = { dangerous: values.dangerous, prompt: prompt.join(' ') || undefined, extraArgs }
   const { on } = values
-  const ended =
-    on !== undefined && needsBrief(bus, name, accounts(), on)
-      ? await resumeFromBrief(
-          bus,
-          name,
-          accounts(),
-          on,
-          options,
-          briefQuestion(name, pickAccount(accounts(), on), options),
-        )
-      : await resume(bus, name, accounts(), on, options)
+  let ended: Ended | undefined
+  if (on !== undefined && needsBrief(bus, name, accounts(), on)) {
+    // First, so that a session with nothing to move does not ask for a terminal.
+    closedSession(bus, name)
+    const confirm = briefQuestion(name, pickAccount(accounts(), on), options)
+    ended = await resumeFromBrief(bus, name, accounts(), on, options, confirm)
+  } else {
+    ended = await resume(bus, name, accounts(), on, options)
+  }
   return ended ? await followHandoffs(bus, ended) : CANCELLED_EXIT_CODE
 }
 
@@ -377,11 +396,11 @@ function handoffCommand(args: string[]): void {
   const next = setHandoff(config, accounts(), from, targets)
   writeConfig(dataFolder(), next)
   const { name } = pickAccount(accounts(), from)
-  const offered = next.handoff[name]?.join(', ')
+  const offered = next.handoff[name]?.map(oneLine).join(', ')
   print(
     offered
-      ? `When a session of ${name} stops at a limit and you close it, mthop will offer: ${offered}.\nNothing moves until you confirm. The chosen account receives the whole conversation.`
-      : `Sessions of ${name} are no longer offered another account.`,
+      ? `When a session of ${oneLine(name)} stops at a limit and you close it, mthop will offer: ${offered}.\nNothing moves until you confirm. The chosen account receives the whole conversation.`
+      : `Sessions of ${oneLine(name)} are no longer offered another account.`,
   )
 }
 
@@ -405,7 +424,7 @@ async function chooseSession(bus: Bus, all: boolean): Promise<string | undefined
       peer.name,
       peer.account,
       ago(peer.usedAt),
-      ...(all ? [oneLine(peer.cwd)] : []),
+      ...(all ? [peer.cwd] : []),
       peer.lastText ?? '',
     ]),
   ).split('\n')
@@ -441,8 +460,8 @@ async function accountsCommand(args: string[]): Promise<void> {
         ? `unknown: needs ${tool}.exe`
         : answer
           ? 'yes'
-          : `no: mthop login ${name}`
-    return [name, tool, state, home ? oneLine(home) : '(default)']
+          : `no: mthop login ${plainWord(name)}`
+    return [name, tool, state, home ?? '(default)']
   })
   print(table([['ACCOUNT', 'TOOL', 'SIGNED IN', 'DIRECTORY'], ...rows]))
   print('\nStart a session: mthop run <account>\nAdd an account:  mthop add <name>')
@@ -489,7 +508,7 @@ async function addCommand(args: string[]): Promise<number> {
   const isNew = !config.accounts[account.name] && !isClaudeHome(account.home)
   const added = { ...config.accounts, [account.name]: account.home }
   writeConfig(dataFolder(), { ...config, accounts: added })
-  print(`Added ${account.name} (${oneLine(account.home)}).`)
+  print(`Added ${oneLine(account.name)} (${oneLine(account.home)}).`)
   if (isNew) {
     print('It starts empty: plugins, settings, agents and skills of other accounts are not copied.')
   }
@@ -504,12 +523,14 @@ async function loginCommand(args: string[]): Promise<number> {
 }
 
 async function signIn(account: Account, already: boolean): Promise<number> {
-  if (!already) print(`Signing in to ${account.name}. Use the account you want for this name.`)
+  const name = oneLine(account.name)
+  const word = plainWord(account.name)
+  if (!already) print(`Signing in to ${name}. Use the account you want for this name.`)
   if (already || (await login(account))) {
-    print(`${account.name} is signed in. Start a session: mthop run ${account.name}`)
+    print(`${name} is signed in. Start a session: mthop run ${word}`)
     return 0
   }
-  print(`${account.name} is not signed in yet. Try again: mthop login ${account.name}`)
+  print(`${name} is not signed in yet. Try again: mthop login ${word}`)
   return 1
 }
 
@@ -555,7 +576,7 @@ async function monitorCommand(args: string[]): Promise<number> {
   try {
     if (values.json) {
       const snapshot = await collector.collect(window)
-      print(JSON.stringify(snapshot))
+      print(safeJson(snapshot))
       return 0
     }
     if (oneShot) {
@@ -593,7 +614,7 @@ function peersCommand(args: string[]): void {
   if (values.json) {
     // Agents read this, so it leaves out what other sessions said and where that is saved.
     const list = peers.map(({ name, status, account, cwd }) => ({ name, status, account, cwd }))
-    print(JSON.stringify(list))
+    print(safeJson(list))
     return
   }
   const self = currentSession(bus)
@@ -601,7 +622,7 @@ function peersCommand(args: string[]): void {
     peer.name === self ? `${peer.name} (you)` : peer.name,
     peer.status,
     peer.account,
-    oneLine(peer.cwd),
+    peer.cwd,
   ])
   print(table([['NAME', 'STATUS', 'ACCOUNT', 'PROJECT'], ...rows]))
 }
@@ -613,6 +634,8 @@ function renameCommand(args: string[]): void {
   const bus = openBus()
   const { account } = bus.session(from)
   const tool = accounts().find(({ name }) => name === account)?.tool
+  // Checked before it is repeated in the advice below.
+  assertValidName(to)
   // Its own title would rename it back. agy also makes up titles, so those are not followed.
   if (tool !== 'agy' && bus.isOnline(from)) {
     throw new UserError(
@@ -656,7 +679,7 @@ async function forgetCommand(args: string[]): Promise<number> {
     print(`No closed session has a last recorded use more than ${days} days ago.`)
     return 0
   }
-  const rows = old.map((peer) => [peer.name, peer.account, ago(peer.usedAt), oneLine(peer.cwd)])
+  const rows = old.map((peer) => [peer.name, peer.account, ago(peer.usedAt), peer.cwd])
   print(table([['NAME', 'ACCOUNT', 'LAST RECORDED USE', 'PROJECT'], ...rows]))
   if (!values.yes) {
     const terminal = openTerminal()
@@ -682,13 +705,14 @@ async function addressAndText(positionals: string[], usage: string): Promise<[st
   return [address, fromStdin ? await readAll(process.stdin) : words.join(' ')]
 }
 
-function report(bus: Bus, { id, recipient }: Message): void {
+function report(bus: Bus, { id, recipient }: Message, address = recipient): void {
   const note = !bus.isOnline(recipient)
     ? ' (offline: kept for its next session)'
     : bus.session(recipient).limit === null
       ? ''
       : ' (stopped at a limit: kept until it continues)'
-  print(`Sent #${id} to ${recipient}${note}.`)
+  const renamed = address === recipient ? '' : `, the new name of ${address}`
+  print(`Sent #${id} to ${recipient}${renamed}${note}.`)
 }
 
 /** Posts to one session, or to every other open one. Returns the exit code. */
@@ -699,7 +723,7 @@ function deliver(
   post: (name: string) => Message,
 ): number {
   if (recipient !== EVERYONE) {
-    report(bus, post(recipient))
+    report(bus, post(recipient), recipient)
     return 0
   }
   const open = bus.peers().filter((peer) => peer.status !== 'offline' && peer.name !== sender)
@@ -758,7 +782,7 @@ function logCommand(args: string[]): void {
   const limit = Number(values.limit)
   if (!Number.isInteger(limit) || limit < 1) throw new UserError('--limit takes a whole number.')
   const messages = openBus().history(limit)
-  if (values.json) print(JSON.stringify(messages))
+  if (values.json) print(safeJson(messages))
   else for (const message of messages) print(logLine(message))
 }
 
@@ -799,14 +823,12 @@ function followTitle(bus: Bus, name: string, title: string | undefined): void {
     bus.rename(name, next)
     const additionalContext = `Your name on mthop is now "${next}".`
     const systemMessage = `mthop: this session is now "${next}".`
-    print(
-      JSON.stringify({ systemMessage, hookSpecificOutput: { hookEventName, additionalContext } }),
-    )
+    print(safeJson({ systemMessage, hookSpecificOutput: { hookEventName, additionalContext } }))
   } catch (error) {
     if (!(error instanceof UserError)) throw error
     const systemMessage = `mthop: ${error.message} This one is still "${name}".`
     const hookSpecificOutput = { hookEventName, sessionTitle: name }
-    print(JSON.stringify({ systemMessage, hookSpecificOutput }))
+    print(safeJson({ systemMessage, hookSpecificOutput }))
   }
 }
 
@@ -941,6 +963,6 @@ try {
   process.exitCode = await main(process.argv.slice(2))
 } catch (error) {
   if (!isUsageError(error)) throw error
-  process.stderr.write(`mthop: ${error.message}\n`)
+  process.stderr.write(`mthop: ${visible(error.message)}\n`)
   process.exitCode = 1
 }

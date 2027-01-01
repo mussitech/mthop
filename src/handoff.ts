@@ -3,6 +3,7 @@ import type { Bus } from './bus.ts'
 import type { Config } from './config.ts'
 import { UserError } from './errors.ts'
 import { type KeyboardInput, pick } from './picker.ts'
+import { oneLine } from './text.ts'
 
 /** Allows sessions of one account to be offered others. No targets turns it off. */
 export function setHandoff(
@@ -38,14 +39,16 @@ export async function offerHandoff(
 ): Promise<string | undefined> {
   const { account, conversation, limit } = bus.session(name)
   if (limit === null || conversation === null) return undefined
-  const title = `"${name}" stopped at a limit of ${account}: ${limit}`
+  const title = `"${name}" stopped at a limit of ${oneLine(account)}: ${limit}`
   const targets = handoff[account] ?? []
   const terminal = targets.length > 0 ? openTerminal() : undefined
   if (!terminal) {
     process.stderr.write(`mthop: ${title}\nTo reopen it later: mthop resume ${name}\n`)
     return undefined
   }
-  const rows = targets.map((target) => `Continue on ${target}, which receives its whole history`)
+  const rows = targets.map(
+    (target) => `Continue on ${oneLine(target)}, which receives its whole history`,
+  )
   const choice = await pick(terminal.input, terminal.output, [title], [...rows, 'Not now'])
   return choice === undefined ? undefined : targets[choice]
 }

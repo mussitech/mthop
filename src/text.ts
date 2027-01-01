@@ -14,6 +14,19 @@ export function shellQuote(value: string): string {
 
 const UNPRINTABLE = new RegExp(`[\\n\\t\\u2028\\u2029]|${HIDDEN.source}`, 'gu')
 
+/**
+ * JSON that is safe to show in a terminal and parses to the same value. What `visible` removes or
+ * converts, and JSON.stringify leaves as it is, becomes `\uXXXX`, one for each UTF-16 unit.
+ */
+export function safeJson(value: unknown): string {
+  return JSON.stringify(value).replace(UNPRINTABLE, (character) =>
+    character
+      .split('')
+      .map((unit) => `\\u${unit.charCodeAt(0).toString(16).padStart(4, '0')}`)
+      .join(''),
+  )
+}
+
 /** Also what would end the quotes, escape the next character or expand a history entry. */
 const ESCAPED = new RegExp(`['\\\\!]|${UNPRINTABLE.source}`, 'gu')
 

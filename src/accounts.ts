@@ -112,7 +112,7 @@ export function pickAccount(accounts: Account[], name: string): Account {
   if (account) return account
   const known = accounts.map((candidate) => oneLine(candidate.name)).join(', ') || 'none'
   throw new UserError(
-    `No account named "${name}". You have: ${known}. To add one: mthop add <name>`,
+    `No account named "${oneLine(name)}". You have: ${known}. To add one: mthop add <name>`,
   )
 }
 

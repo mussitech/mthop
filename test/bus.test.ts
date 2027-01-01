@@ -9,6 +9,7 @@ import { Bus, MAX_BODY_BYTES, MAX_MESSAGES_PER_MINUTE } from '../src/bus.ts'
 import { listen } from '../src/listen.ts'
 import { DataFolder } from '../src/private.ts'
 import { render } from '../src/prompts.ts'
+import { defaultName } from '../src/run.ts'
 import {
   assertPrivate,
   busWithTwoSessions,
@@ -209,6 +210,95 @@ test('a rename keeps messages, replies and a waiting listener', async (t) => {
   assert.throws(() => {
     bus.rename('web', 'all')
   }, /Invalid session name/)
+})
+
+test('an old name leads through renames, and a session that takes it comes first', (t) => {
+  const bus = busWithTwoSessions(t)
+  bus.register(session({ pid: deadPid() }))
+  bus.rename('c', 'd')
+  bus.rename('d', 'e')
+  assert.equal(bus.send('a', 'c', 'chain').recipient, 'e')
+  assert.throws(() => bus.session('c'), /renamed to "e"/)
+
+  bus.register(session({ pid: deadPid() }))
+  assert.equal(bus.send('a', 'c', 'real').recipient, 'c')
+  bus.forget(['c'])
+  assert.throws(() => bus.send('a', 'c', 'gone'), /more than one session/)
+  assert.equal(bus.send('a', 'd', 'still').recipient, 'e')
+  bus.forget(['e'])
+  assert.throws(() => bus.send('a', 'd', 'gone'), /"d": .* was removed/)
+})
+
+test('an old name that a second session takes leads to neither', (t) => {
+  const bus = busWithTwoSessions(t)
+  bus.register(session({ name: 'foo' }))
+  bus.rename('foo', 'backend')
+  bus.register(session({ name: 'foo' }))
+  assert.equal(bus.send('a', 'foo', 'real').recipient, 'foo')
+  bus.rename('foo', 'frontend')
+  assert.throws(() => bus.send('a', 'foo', 'which one'), /more than one session/)
+
+  // Back to its own old name, the same session is not a second one.
+  bus.rename('b', 'web')
+  bus.rename('web', 'b')
+  bus.rename('b', 'api')
+  assert.equal(bus.send('a', 'b', 'still one').recipient, 'api')
+})
+
+test('a failed resume keeps the old names, and an automatic name takes none', (t) => {
+  const bus = busWithTwoSessions(t)
+  bus.register(session({ name: 'app-claude', pid: deadPid() }))
+  bus.rename('app-claude', 'backend')
+  const restore = bus.register(session({ name: 'backend' }))
+  restore()
+  assert.equal(bus.isOnline('backend'), false)
+  assert.equal(bus.send('a', 'app-claude', 'kept').recipient, 'backend')
+  assert.equal(defaultName(bus, '/projects/app', 'claude'), 'app-claude-2')
+  bus.rename('backend', 'web-claude')
+  assert.equal(defaultName(bus, '/projects/web', 'claude'), 'web-claude-2')
+})
+
+test('a version 5 bus gains old names, which an older mthop cannot leave stale', (t) => {
+  const directory = temporaryDirectory(t)
+  const open = () => new Bus(DataFolder.resolve(directory))
+  const first = open()
+  first.register(session({ name: 'a' }))
+  first.register(session({ name: 'b' }))
+  first.send('a', 'b', 'kept')
+  first.close()
+  const db = new DatabaseSync(join(directory, 'bus.db'))
+  t.after(() => {
+    db.close()
+  })
+  db.exec(`DROP TRIGGER renames_on_start; DROP TRIGGER renames_on_rename;
+    DROP TRIGGER renames_on_removal; DROP TABLE renames;`)
+  const bus = open()
+  t.after(() => {
+    bus.close()
+  })
+  assert.equal(db.prepare('PRAGMA user_version').get()?.['user_version'], 5)
+  assert.equal(bus.history(5)[0]?.body, 'kept')
+
+  // The statements of 0.1.7: a rename, then forgetting the session and starting another one.
+  db.exec("UPDATE sessions SET name = 'web' WHERE name = 'b'")
+  assert.equal(bus.send('a', 'b', 'follows').recipient, 'web')
+  db.exec(`DELETE FROM sessions WHERE name = 'web';
+    INSERT OR REPLACE INTO sessions (name, account, cwd, pid) VALUES ('web', 'claude', '/', 0)`)
+  assert.throws(() => bus.send('a', 'b', 'to a stranger'), /"b": .* was removed/)
+
+  // Two sessions in a row go by "web", the second started and renamed as 0.1.7 does.
+  db.exec(`UPDATE sessions SET name = 'api' WHERE name = 'web';
+    INSERT OR REPLACE INTO sessions (name, account, cwd, pid) VALUES ('web', 'claude', '/', 0);
+    UPDATE sessions SET name = 'app' WHERE name = 'web'`)
+  assert.throws(() => bus.send('a', 'web', 'which one'), /more than one session/)
+
+  // A failed resume in 0.1.7 removes the row and puts it back; another session then takes the old name.
+  db.exec(`UPDATE sessions SET name = 'docs' WHERE name = 'app';
+    DELETE FROM sessions WHERE name = 'docs';
+    INSERT INTO sessions (name, account, cwd, pid) VALUES ('docs', 'claude', '/', 0);
+    INSERT OR REPLACE INTO sessions (name, account, cwd, pid) VALUES ('app', 'claude', '/', 0);
+    UPDATE sessions SET name = 'site' WHERE name = 'app'`)
+  assert.throws(() => bus.send('a', 'app', 'to a stranger'), /more than one session/)
 })
 
 test('forgetting is all or nothing, and a new session with the name inherits nothing', (t) => {

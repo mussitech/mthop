@@ -28,6 +28,10 @@ Tests use stand-ins for the real tools, so they need no account.
 Two rules for changes: no runtime dependencies, and never weaken a tool's permission system on
 the user's behalf.
 
+The database has two rules, because an older mthop and other programs open the same bus. New tables,
+and their triggers, go through the extensions list in `src/bus.ts`, never new columns: an older mthop
+drops them when it starts a session. The schema version stays 5.
+
 ## Releasing
 
 Set the version in `package.json`, merge it, and push the tag `v<version>`. The
