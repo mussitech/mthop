@@ -162,10 +162,7 @@ const ONLY_RINGS = `data:text/javascript,${encodeURIComponent(`
 
 test(
   'a question and its reply ring the listener that waits for them',
-  {
-    timeout: 30_000,
-    skip: process.platform === 'win32' && 'there is no socket on Windows yet',
-  },
+  { timeout: 30_000 },
   async (t) => {
     const stand = machine(t, '')
     const { env } = stand
@@ -841,7 +838,7 @@ test(
 
 test(
   'ensureAgyShim manages an executable shim without touching unmanaged files or missing dirs',
-  { skip: process.platform === 'win32' && 'the agy shim is a sh script, not done on Windows' },
+  { skip: process.platform === 'win32' && 'agy.test.ts covers the Windows shim' },
   (t) => {
     const dir = temporaryDirectory(t)
     const missing = join(dir, 'does-not-exist')

@@ -8,10 +8,28 @@ public issue. Only the latest version gets fixes.
 
 ## What mthop protects
 
-`~/.mthop` is readable only by your user, and nothing listens on the network. On macOS and Linux, a
+`~/.mthop` is readable only by your user, and mthop opens no network port. On macOS and Linux, a
 waiting session opens a local Unix socket in the data folder's `wake`, reachable only by your user,
 and no message travels over it. On those systems, mthop follows `MTHOP_HOME`, or `~/.mthop`, if it
 is a link, so it must lead to a folder that only you control.
+
+On Windows, mthop keeps its data only inside your user folder and relies on the access Windows gives
+it (you, SYSTEM and Administrators). It does not read or change permissions, so sharing you add there
+also applies to mthop's data. Neither does it cover a volume mounted inside your user folder, or a
+folder moved there with its old permissions. A waiting session opens a named pipe, which carries no
+content: another user who takes its name first, or connects to it, can at most cause an extra look at
+the bus or leave the session to its check every second. Windows file sharing can also reach a named
+pipe from another computer, for someone who can sign in to this one: they too can at most cause that
+look or leave the session to its check every second, and learn that mthop runs.
+Sessions on Windows start with `NoDefaultCurrentDirectoryInExePath`, so cmd finds a program of the
+current folder only when it is written with `.\`.
+
+On Windows, `mthop` can run through a `.cmd` file, both the one npm installs and the one mthop writes
+for agy, and cmd.exe reads its arguments again: `"`, `|`, `<`, `>`, `^`, `&` or `%` in a message can
+then run a command, write to a file or expand a variable. Agents are told to pass the text on stdin,
+with `-`, which is guidance and not enforcement. Do not let agy on Windows run `mthop send`,
+`mthop ask` or `mthop reply` without asking you.
+
 The commands that start sessions, switch accounts,
 sign in, delete a session, install updates (`mthop update`), or terminate a process in
 `mthop monitor` (`k`) refuse to run inside a session. That stops an agent that may only run mthop,
