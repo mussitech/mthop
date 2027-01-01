@@ -17,7 +17,7 @@ import { setTimeout as sleep } from 'node:timers/promises'
 import { fileURLToPath } from 'node:url'
 import { MAX_PENDING } from '../src/bus.ts'
 import { ensureAgyShim } from '../src/tools/agy.ts'
-import { temporaryDirectory } from './helpers.ts'
+import { agyConversation, asked, temporaryDirectory } from './helpers.ts'
 
 const CLI = fileURLToPath(new URL('../src/cli.ts', import.meta.url))
 
@@ -156,6 +156,20 @@ test('resume continues the conversation on another account and leaves the origin
   assert.equal(readFileSync(join(copy, 'abc', 'result.txt'), 'utf8'), 'extra')
   assert.equal(readFileSync(join(home, '.claude/projects/slug/abc.jsonl'), 'utf8'), 'history')
   assert.match(cli('peers').stdout, /api +offline +claude-work/)
+})
+
+test('a move from agy needs a terminal, and says what to type in one', (t) => {
+  const { cli, env, project, home } = machine(t, '')
+  env['MTHOP_AGY_BRAIN'] = join(home, 'brain')
+  agyConversation(join(home, 'brain'), 'id', [asked(0, 'the request')])
+  cli('run', 'agy', '-p', project, '-n', 'api')
+  const db = new DatabaseSync(join(home, 'bus', 'bus.db'))
+  db.exec("UPDATE sessions SET conversation = 'id'")
+  db.close()
+  const { status, stderr } = cli('resume', 'api', '--on', 'work')
+  assert.equal(status, 1)
+  assert.match(stderr, /to Anthropic.*in a terminal: mthop resume api --on claude-work\n$/)
+  assert.match(cli('peers').stdout, /api +offline +agy/)
 })
 
 /** Stands in for the tools' sign-in: `auth login` signs in unless the test forbids it. */

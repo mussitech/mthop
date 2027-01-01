@@ -8,13 +8,15 @@ import {
   statSync,
   writeFileSync,
 } from 'node:fs'
-import { delimiter, join } from 'node:path'
+import { delimiter, dirname, join } from 'node:path'
 import { test, type TestContext } from 'node:test'
 import type { Account } from '../src/accounts.ts'
-import { MAX_BRIEF_CHARS, readBrief } from '../src/brief.ts'
+import { MAX_BRIEF_CHARS, readAgyBrief, readBrief } from '../src/brief.ts'
 import { Bus } from '../src/bus.ts'
 import { resumeFromBrief } from '../src/run.ts'
-import { session, temporaryDirectory } from './helpers.ts'
+import { introduction } from '../src/prompts.ts'
+import { agyArgs } from '../src/tools/agy.ts'
+import { agyConversation, asked, session, step, temporaryDirectory } from './helpers.ts'
 
 function said(type: 'user' | 'assistant', content: unknown, more: object = {}): object {
   return { type, message: { content }, ...more }
@@ -73,6 +75,123 @@ test('a brief that is too long keeps the newest messages', async (t) => {
   assert.ok((after?.text.length ?? 0) < MAX_BRIEF_CHARS + 100)
 })
 
+/** The first message of an mthop session, as agy saves it. */
+function introduced(prompt: string | undefined): string {
+  const options = { name: 'api', agent: undefined, dangerous: false, conversation: undefined }
+  return agyArgs({ ...options, prompt, extraArgs: [] }).at(-1) ?? ''
+}
+
+test('an agy brief has the last summary and the words after it, without what was undone', async (t) => {
+  const brief = await readAgyBrief(
+    agyConversation(temporaryDirectory(t), 'id', [
+      asked(0, 'before the summary'),
+      step(1, 'CHECKPOINT', 'the summary'),
+      asked(2, introduced(undefined)),
+      asked(3, introduced('the task')),
+      step(4, 'PLANNER_RESPONSE', undefined, { thinking: 'hidden', tool_calls: [{}] }),
+      step(5, 'GENERIC', 'hidden'),
+      step(6, 'SYSTEM_MESSAGE', 'hidden'),
+      step(7, 'PLANNER_RESPONSE', 'the answer', { thinking: 'hidden' }),
+      asked(8, 'undone'),
+      step(9, 'CHECKPOINT', 'undone summary'),
+      step(10, 'PLANNER_RESPONSE', 'undone answer'),
+      // A rewind numbers the steps again from where it went back to.
+      asked(8, 'instead'),
+      // Written late, which is no rewind.
+      step(10, 'PLANNER_RESPONSE', 'second'),
+      step(9, 'PLANNER_RESPONSE', 'first'),
+    ]),
+  )
+  assert.equal(
+    brief?.text,
+    '## Summary of the earlier part\n\nthe summary\n\n## Latest messages\n\n' +
+      '### User\n\nthe task\n\n### Assistant\n\nthe answer\n\n### User\n\ninstead\n\n### Assistant\n\nsecond\n\n### Assistant\n\nfirst',
+  )
+})
+
+test('an agy brief is refused rather than made from less than was said', async (t) => {
+  const brain = temporaryDirectory(t)
+  const read = (entries: object[]) => readAgyBrief(agyConversation(brain, 'id', entries))
+  for (const unknown of [
+    { role: 'user', text: 'another format' },
+    step(1, 'USER_INPUT', 'no request tags'),
+    step(1, 'PLANNER_RESPONSE', 'cut', { truncated_fields: ['content'] }),
+    step(1, 'USER_MESSAGE', 'new kind', { source: 'USER_EXPLICIT' }),
+  ]) {
+    await assert.rejects(read([asked(0, 'the request'), unknown]), /Line 2 .* not in a format/)
+  }
+  const onlyMthop = [asked(0, `${introduction('api')}\nDo not poll it or wait for it.\n\n`)]
+  assert.equal(await read(onlyMthop), undefined)
+})
+
+test('a move from agy starts Claude only on yes, and says how to go back', async (t) => {
+  const home = temporaryDirectory(t)
+  const brain = join(home, 'brain')
+  const saved = agyConversation(brain, 'old-id', [asked(0, 'the request')])
+  const before = readFileSync(saved, 'utf8')
+  const seen = join(home, 'seen')
+  // Stands in for Claude Code: notes its arguments and the brief, then reports a conversation.
+  writeFileSync(
+    join(home, 'claude'),
+    `#!${process.execPath}
+    const fs = require('node:fs'), { DatabaseSync } = require('node:sqlite')
+    const args = process.argv.slice(2), file = /Read the file (\\S+)/.exec(args.at(-1))[1]
+    new DatabaseSync(${JSON.stringify(join(home, 'bus', 'bus.db'))})
+      .exec("UPDATE sessions SET conversation = 'new-id'")
+    fs.writeFileSync(${JSON.stringify(seen)}, JSON.stringify({ args, file, home: process.env.CLAUDE_CONFIG_DIR, brief: fs.readFileSync(file, 'utf8') }))`,
+  )
+  chmodSync(join(home, 'claude'), 0o755)
+  process.env['PATH'] = [home, process.env['PATH']].join(delimiter)
+  process.env['MTHOP_AGY_BRAIN'] = brain
+  const bus = new Bus(join(home, 'bus'))
+  t.after(() => {
+    bus.close()
+  })
+  const old = { name: 'api', account: 'agy', cwd: home, pid: 0, conversation: 'old-id' }
+  bus.register(session({ ...old, agent: 'lead' }))
+  const accounts: Account[] = [
+    { name: 'claude-a', tool: 'claude', home: join(home, '.claude-a') },
+    { name: 'agy', tool: 'agy', home: undefined },
+  ]
+  const options = { dangerous: false, prompt: 'go on', extraArgs: ['--model', 'x'] }
+  const questions: string[] = []
+  const move = (yes: boolean) =>
+    resumeFromBrief(bus, 'api', accounts, 'claude-a', options, join(home, 'bus'), (title) => {
+      questions.push(title.join('\n'))
+      return Promise.resolve(yes)
+    })
+  const stderr = t.mock.method(process.stderr, 'write', () => true)
+
+  const unchanged = bus.session('api')
+  assert.equal(await move(false), undefined)
+  assert.deepEqual(bus.session('api'), unchanged)
+  assert.equal(existsSync(seen), false)
+  assert.equal(existsSync(join(home, 'bus', 'briefs')), false)
+  assert.match(questions[0] ?? '', /1 messages\) goes to Anthropic[\s\S]*secrets included/)
+
+  assert.equal((await move(true))?.name, 'api')
+  const report = JSON.parse(readFileSync(seen, 'utf8')) as {
+    args: string[]
+    file: string
+    home: string
+    brief: string
+  }
+  assert.equal(report.home, join(home, '.claude-a'))
+  assert.match(report.brief, /### User\n\nthe request/)
+  const folder = dirname(report.file)
+  assert.deepEqual(report.args.slice(-5, -1), [`--add-dir=${folder}`, '--model', 'x', '--'])
+  assert.match(report.args.at(-1) ?? '', /Then, from your user: go on$/)
+  for (const flag of ['--resume', '--agent', '--dangerously-skip-permissions']) {
+    assert.equal(report.args.includes(flag), false)
+  }
+  assert.equal(existsSync(folder), false)
+  assert.equal(bus.session('api').account, 'claude-a')
+  const told = String(stderr.mock.calls.at(-1)?.arguments[0])
+  assert.match(told, /run 'agy' -n api .* -a 'lead' --new -- --conversation old-id\n/)
+  assert.match(told, /run 'claude-a' -n api-claude .* -- --resume new-id\n$/)
+  assert.equal(readFileSync(saved, 'utf8'), before)
+})
+
 test('a move to agy changes nothing on no, and on yes says how to go back', async (t) => {
   const home = temporaryDirectory(t)
   const claude = join(home, '.claude-a')
@@ -106,7 +225,9 @@ test('a move to agy changes nothing on no, and on yes says how to go back', asyn
   ]
   const options = { dangerous: false, prompt: undefined, extraArgs: [] }
   const move = (yes: boolean) =>
-    resumeFromBrief(bus, 'api', accounts, options, join(home, 'bus'), () => Promise.resolve(yes))
+    resumeFromBrief(bus, 'api', accounts, 'agy', options, join(home, 'bus'), () =>
+      Promise.resolve(yes),
+    )
   const stderr = t.mock.method(process.stderr, 'write', () => true)
 
   const unchanged = bus.session('api')

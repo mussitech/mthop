@@ -1,6 +1,15 @@
-import { copyFileSync, cpSync, existsSync, mkdirSync, readFileSync, realpathSync } from 'node:fs'
+import {
+  copyFileSync,
+  cpSync,
+  existsSync,
+  mkdirSync,
+  readFileSync,
+  realpathSync,
+  statSync,
+} from 'node:fs'
 import { basename, dirname, join, relative } from 'node:path'
 import { UserError } from './errors.ts'
+import { agyBrainDir } from './tools/agy.ts'
 import { oneLine } from './text.ts'
 
 /**
@@ -39,6 +48,24 @@ export function isTranscriptOf(transcript: string, home: string): boolean {
   if (!existsSync(projects) || !existsSync(transcript)) return false
   const place = relative(realpathSync(projects), realpathSync(transcript))
   return /^(?!\.\.\/)[^/]+\/[^/]+\.jsonl$/.test(place)
+}
+
+/**
+ * The file that has an agy conversation in full, next to a shortened one. Refused when anything
+ * below agy's folder leads elsewhere, such as a symlink or an id with a path in it.
+ */
+export function agyTranscript(conversation: string): string {
+  if (!/^[a-z0-9][a-z0-9-]*$/i.test(conversation)) throw new UserError('Invalid conversation id.')
+  const brain = agyBrainDir()
+  const place = [conversation, '.system_generated', 'logs', 'transcript_full.jsonl']
+  const file = join(brain, ...place)
+  if (!existsSync(file)) {
+    throw new UserError(`The agy conversation was not found: ${oneLine(file)}`)
+  }
+  if (realpathSync(file) !== join(realpathSync(brain), ...place) || !statSync(file).isFile()) {
+    throw new UserError(`Not an agy conversation file: ${oneLine(file)}`)
+  }
+  return file
 }
 
 /** Transcripts only grow, so an older copy is the beginning of the newer one. */
