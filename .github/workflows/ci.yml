@@ -24,6 +24,20 @@ jobs:
           cache: npm
       - run: npm ci
       - run: npm run check
+  # The oldest Node that engines.node in package.json allows: change both together.
+  # Lint and types do not depend on the Node version, so the check job covers them.
+  oldest-node:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 24.0.0
+          cache: npm
+      - run: npm ci
+      - run: npm test
+      - run: npm run build
   windows:
     runs-on: windows-latest
     # Guards against a hang, not a speed target: Windows starts processes more slowly.
