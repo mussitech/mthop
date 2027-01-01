@@ -10,8 +10,9 @@ public issue. Only the latest version gets fixes.
 
 `~/.mthop` is readable only by your user, and nothing listens on the network. On macOS and Linux, a
 waiting session opens a local Unix socket in the data folder's `wake`, reachable only by your user,
-and no message travels over it. There, mthop follows `MTHOP_HOME`, or `~/.mthop`, if it is a link, so
-it must lead to a folder that only you control. The commands that start sessions, switch accounts,
+and no message travels over it. On those systems, mthop follows `MTHOP_HOME`, or `~/.mthop`, if it
+is a link, so it must lead to a folder that only you control.
+The commands that start sessions, switch accounts,
 sign in, delete a session, install updates (`mthop update`), or terminate a process in
 `mthop monitor` (`k`) refuse to run inside a session. That stops an agent that may only run mthop,
 not one that may run any command. Senders must be on the bus, invisible characters are removed, and a

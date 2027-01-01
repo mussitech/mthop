@@ -1,12 +1,15 @@
 import { spawn } from 'node:child_process'
 import {
   appendFileSync,
+  lstatSync,
   mkdirSync,
   mkdtempSync,
   readdirSync,
   realpathSync,
+  rmdirSync,
   rmSync,
   statSync,
+  unlinkSync,
   writeFileSync,
 } from 'node:fs'
 import { constants, homedir } from 'node:os'
@@ -15,7 +18,7 @@ import { type Account, accountEnvironment, pickAccount, requireTool } from './ac
 import { type Brief, briefPrompt, readAgyBrief, readBrief } from './brief.ts'
 import { type Bus, type Session, toName } from './bus.ts'
 import { UserError } from './errors.ts'
-import { BRIEFS_FOLDER, MOVED_LOG } from './files.ts'
+import { BRIEF_FILE, BRIEFS_FOLDER, MOVED_LOG } from './files.ts'
 import { isAlive, restartedSince } from './process.ts'
 import { identifyAgy } from './terminal.ts'
 import { agyArgs, ensureAgyShim } from './tools/agy.ts'
@@ -174,7 +177,7 @@ export async function resumeFromBrief(
   removeLeftovers(briefs)
   // Named after this launcher, to tell later whether it still runs, and unique to it.
   const folder = mkdtempSync(join(briefs, `${process.pid}-`))
-  const file = join(folder, 'brief.md')
+  const file = join(folder, BRIEF_FILE)
 
   const run = `mthop run ${shellWord(previous.name)}`
   const place = `-p ${shellWord(cwd)}`
@@ -234,16 +237,36 @@ export async function resumeFromBrief(
   return ended
 }
 
-/** Removes the briefs of launchers that were killed before they could do it. */
+/**
+ * Removes the briefs of launchers that were killed before they could do it. `MTHOP_HOME` may point
+ * by mistake to a folder of the user, so only what looks exactly as mthop makes it is removed.
+ */
 function removeLeftovers(briefs: string): void {
+  if (lstatSync(briefs).isSymbolicLink()) return
   for (const entry of readdirSync(briefs)) {
-    const pid = Number(/^(\d+)-/.exec(entry)?.[1])
-    const folder = join(briefs, entry)
-    const made = statSync(folder, { throwIfNoEntry: false })?.mtimeMs ?? 0
-    if (pid > 0 && (!isAlive(pid) || restartedSince(made))) {
-      rmSync(folder, { recursive: true, force: true })
+    // The launcher's pid, then the six characters `mkdtempSync` adds.
+    const pid = Number(/^(\d+)-[A-Za-z0-9]{6}$/.exec(entry)?.[1])
+    if (!(pid > 0)) continue
+    try {
+      removeLeftover(join(briefs, entry), pid)
+    } catch {
+      // It stays: a leftover that cannot be read or removed must not stop the move.
     }
   }
+}
+
+/** Never recursive, so that anything mthop did not put there survives, with its folder. */
+function removeLeftover(folder: string, pid: number): void {
+  const stats = lstatSync(folder)
+  if (!stats.isDirectory() || (isAlive(pid) && !restartedSince(stats.mtimeMs))) return
+  const held = readdirSync(folder)
+  if (held.some((name) => name !== BRIEF_FILE)) return
+  if (held.length > 0) {
+    const file = join(folder, BRIEF_FILE)
+    if (!lstatSync(file).isFile()) return
+    unlinkSync(file)
+  }
+  rmdirSync(folder)
 }
 
 async function briefOf(session: Session, previous: Account, accounts: Account[]): Promise<Brief> {

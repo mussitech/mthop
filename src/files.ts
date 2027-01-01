@@ -6,6 +6,8 @@ export const BUS_FILE = 'bus.db'
 export const CONFIG_FILE = 'config.json'
 /** Folder of the briefs of conversations that moved to another tool. */
 export const BRIEFS_FOLDER = 'briefs'
+/** The one file in the folder of a brief. */
+export const BRIEF_FILE = 'brief.md'
 export const MOVED_LOG = 'moved.log'
 /** Folder of the sockets of waiting listeners. */
 export const WAKE_FOLDER = 'wake'

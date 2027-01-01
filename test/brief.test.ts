@@ -17,7 +17,15 @@ import { resumeFromBrief } from '../src/run.ts'
 import { introduction } from '../src/prompts.ts'
 import { agyArgs } from '../src/tools/agy.ts'
 import { DataFolder } from '../src/private.ts'
-import { agyConversation, asked, madeAt, session, step, temporaryDirectory } from './helpers.ts'
+import {
+  agyConversation,
+  asked,
+  deadPid,
+  madeAt,
+  session,
+  step,
+  temporaryDirectory,
+} from './helpers.ts'
 
 /** For tests with stand-in tools, which only POSIX systems can run. */
 const posix = {
@@ -279,6 +287,42 @@ test('a move to agy changes nothing on no, and on yes says how to go back', posi
   assert.match(readFileSync(join(home, 'bus', 'moved.log'), 'utf8'), /--resume old-id/)
   assert.equal(readFileSync(saved, 'utf8'), JSON.stringify(said('user', 'the request')))
   assert.equal(statSync(join(home, 'bus', 'briefs')).mode & 0o777, 0o700)
+})
+
+test('the cleanup of briefs removes what mthop left, not a folder of yours', posix, async (t) => {
+  const home = temporaryDirectory(t)
+  const brain = join(home, 'brain')
+  agyConversation(brain, 'old-id', [asked(0, 'the request')])
+  // Stands in for Claude Code, which only has to start and end.
+  writeFileSync(join(home, 'claude'), `#!${process.execPath}\n`)
+  chmodSync(join(home, 'claude'), 0o755)
+  // Each test file runs in its own process, so these need no restoring.
+  process.env['PATH'] = [home, process.env['PATH']].join(delimiter)
+  process.env['MTHOP_AGY_BRAIN'] = brain
+  const bus = new Bus(DataFolder.resolve(join(home, 'bus')))
+  t.after(() => {
+    bus.close()
+  })
+  bus.register(session({ name: 'api', account: 'agy', cwd: home, pid: 0, conversation: 'old-id' }))
+  const accounts: Account[] = [
+    { name: 'claude-a', tool: 'claude', home: join(home, '.claude-a') },
+    { name: 'agy', tool: 'agy', home: undefined },
+  ]
+  const briefs = join(home, 'bus', 'briefs')
+  const pid = deadPid()
+  const left = join(briefs, `${pid}-a1B2c3`)
+  // Fits the name mthop gives, as `2026-client` does.
+  const yours = join(briefs, `${pid}-client`)
+  mkdirSync(left, { recursive: true })
+  writeFileSync(join(left, 'brief.md'), 'an old brief')
+  mkdirSync(yours)
+  writeFileSync(join(yours, 'notes.md'), 'yours')
+  t.mock.method(process.stderr, 'write', () => true)
+
+  const options = { dangerous: false, prompt: undefined, extraArgs: [] }
+  await resumeFromBrief(bus, 'api', accounts, 'claude-a', options, () => Promise.resolve(true))
+  assert.deepEqual(readdirSync(briefs), [`${pid}-client`])
+  assert.equal(readFileSync(join(yours, 'notes.md'), 'utf8'), 'yours')
 })
 
 test(
