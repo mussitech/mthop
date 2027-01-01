@@ -9,12 +9,16 @@ export const BRIEFS_FOLDER = 'briefs'
 /** The one file in the folder of a brief. */
 export const BRIEF_FILE = 'brief.md'
 export const MOVED_LOG = 'moved.log'
+/** Folder of the settings with merged hooks, of the sessions that are open. */
+export const SETTINGS_FOLDER = 'settings'
+/** The one file in the folder of such settings. */
+export const SETTINGS_FILE = 'settings.json'
 /** Folder of the sockets of waiting listeners. */
 export const WAKE_FOLDER = 'wake'
 
 /** SQLite keeps these beside the bus. */
 const BUS_FILES = ['', '-wal', '-shm', '-journal'].map((suffix) => `${BUS_FILE}${suffix}`)
-const OWN = [...BUS_FILES, CONFIG_FILE, BRIEFS_FOLDER, MOVED_LOG, WAKE_FOLDER]
+const OWN = [...BUS_FILES, CONFIG_FILE, BRIEFS_FOLDER, MOVED_LOG, SETTINGS_FOLDER, WAKE_FOLDER]
 
 /** Also true for a config still being written: the name `writeConfig` gives it, and digits. */
 export function isOwnEntry(name: string): boolean {

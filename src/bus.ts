@@ -763,6 +763,16 @@ export class Bus {
       .sort((a, b) => a - b)
   }
 
+  /** Puts back as new what `inbox` took for a reader that then could not be given it. */
+  markUnread(ids: number[]): void {
+    this.#db
+      .prepare(
+        `UPDATE messages SET delivered_at = NULL WHERE recipient = ?
+         AND id IN (SELECT value FROM json_each(?))`,
+      )
+      .run(USER, JSON.stringify(ids))
+  }
+
   /** Counts pending undelivered messages per recipient and overdue unanswered asks per sender. */
   monitorStats(now = Date.now()): Map<string, { pending: number; overdueAsks: number }> {
     const stats = new Map<string, { pending: number; overdueAsks: number }>()

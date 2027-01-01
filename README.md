@@ -112,6 +112,23 @@ name, unless `--session` gave it).
 Sessions started without mthop are not on the bus. More about resuming, moving and limits:
 [Accounts and sessions](docs/accounts.md).
 
+### Your own hooks
+
+To add [Claude Code hooks](https://code.claude.com/docs/en/hooks) to a session that mthop starts:
+
+```sh
+mthop run work -n api --merge-settings hooks.json
+```
+
+```json
+{ "hooks": { "Stop": [{ "hooks": [{ "type": "command", "command": "say done" }] }] } }
+```
+
+The file may hold only `hooks`. Yours are added to mthop's, never instead of them, and they run
+commands as your user: **use only a file you trust, mthop does not check what they do.** `run` and
+`resume` take it, for Claude Code only. It is read once, kept through a handoff to another account,
+and not saved: give it again at the next `resume`.
+
 ### Live monitor
 
 `mthop monitor` opens a local terminal dashboard showing host health (CPU, RAM, swap, load, memory
@@ -154,7 +171,7 @@ outside a session:
 mthop user inbox                       # new messages, marked as read
 mthop user inbox --peek                # the same, marking nothing
 mthop user inbox --unanswered          # questions you have not answered, also those already read
-mthop user inbox --read 12,13          # mark these as read, showing nothing
+mthop user inbox --read "12,13"        # mark these as read, showing nothing
 mthop user reply 12 "the second one"
 mthop user ask api "is the build done?"
 mthop user send api -                  # the text from stdin
