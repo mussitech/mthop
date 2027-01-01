@@ -25,7 +25,7 @@ export function introduction(name: string): string {
   const text = windows ? '-' : "'<text>'"
   // PowerShell takes a bare @user to splat a variable, which drops the name.
   const mailbox = windows
-    ? `mthop send '${USER}' - and mthop ask '${USER}' - write to it, with the quotes around the name, which PowerShell needs, and mthop reply answers what comes from it`
+    ? `mthop send '${USER}' - and mthop ask '${USER}' - write to it, with the quotes around the name, which PowerShell needs, and mthop reply <id> - answers what comes from it`
     : 'mthop send, ask and reply work with it'
   return `You are connected to mthop, a local message bus between the coding agents on this machine. Your name on it is "${name}".
 - See who is there: mthop peers
