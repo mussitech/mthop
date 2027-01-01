@@ -1,4 +1,4 @@
-import { type Message, SYSTEM, TERMINAL, USER } from './bus.ts'
+import { awaitsReply, type Letter, type Message, SYSTEM, TERMINAL, USER } from './bus.ts'
 
 /**
  * How the text of a message is passed. On Windows `mthop` can be a batch file, and cmd reads its
@@ -42,7 +42,7 @@ Do not reply to other messages just to acknowledge them. Do not send secrets.`
 }
 
 /** Renders messages for an agent. Every body line is quoted, so a body cannot fake a header. */
-export function render(messages: Message[]): string {
+export function render(messages: Letter[]): string {
   const answer =
     process.platform === 'win32'
       ? '-, with the text on stdin as you were told, never as an argument'
@@ -50,7 +50,7 @@ export function render(messages: Message[]): string {
   return messages
     .map((message) => {
       const quoted = message.body.replaceAll('\n', '\n> ')
-      const footer = message.needsReply
+      const footer = awaitsReply(message)
         ? `This needs a reply: mthop reply ${message.id} ${answer}\n`
         : ''
       return `[mthop] message #${message.id} from ${origin(message)}:\n> ${quoted}\n${footer}`

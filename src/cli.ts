@@ -16,6 +16,7 @@ import {
 } from './accounts.ts'
 import {
   assertValidName,
+  awaitsReply,
   Bus,
   EVERYONE,
   type Letter,
@@ -107,7 +108,7 @@ Your mailbox, ${USER} (these are refused inside a session):
 A <session> of "all" is every other open session. A ${TEXT === '-' ? 'text' : TEXT} of "-" is read from stdin.
 
 In a session, "asks" and "close" cover only what it asked. In a terminal, they cover all, and
-the asker is told what was closed.
+a session that asked is told what was closed.
 
 Options for run:
   -a, --agent <name>     Agent to start with, from your project or your tool's settings
@@ -1141,11 +1142,12 @@ function inboxCommand(args: string[]): void {
   }
 }
 
-function letterText({ id, sender, body, sentAt, needsReply, replyTo }: Letter): string {
+function letterText(letter: Letter): string {
+  const { id, sender, body, sentAt, replyTo } = letter
   const time = new Date(sentAt).toLocaleString()
   const about = replyTo === null ? '' : ` (about #${replyTo})`
   const answer = TEXT === '-' ? TEXT : `'${TEXT}'`
-  const asks = needsReply ? `\nAnswer: mthop user reply ${id} ${answer}` : ''
+  const asks = awaitsReply(letter) ? `\nAnswer: mthop user reply ${id} ${answer}` : ''
   return `#${id} ${time} from ${oneLine(sender)}${about}\n  ${visible(body).replaceAll('\n', '\n  ')}${asks}`
 }
 

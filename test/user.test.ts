@@ -108,19 +108,25 @@ test('a session closes only what it asked, all or nothing, and a late reply arri
 
   const done = inside('close', '--json', '1', '2', '1')
   assert.equal(done.stdout, '{"closed":[1,2],"already":[]}\n')
-  assert.equal(inside('close', '--json', '1').stdout, '{"closed":[],"already":[1]}\n')
+  // Delivered or not, closing again is safe.
+  const again = inside('close', '--json', '1', '2')
+  assert.equal(again.stdout, '{"closed":[],"already":[1,2]}\n')
   const ids = (messages: { id: number }[]) => messages.map(({ id }) => id)
   assert.deepEqual(ids(bus.openQuestions()), [3])
   const asking = bus.history(3).map(({ needsReply }) => needsReply)
-  assert.deepEqual(asking, [true, false, true])
+  assert.deepEqual(asking, [true, true, true])
+  assert.doesNotMatch(render(bus.receive('b')), /needs a reply/)
   bus.remind('a')
   // No notice to the one that closed, and no reminder: only the question of "b" is there.
   assert.deepEqual(ids(bus.receive('a')), [3])
   bus.reply('b', 1, 'late')
   assert.partialDeepStrictEqual(bus.receive('a'), [{ sender: 'b', replyTo: 1 }])
+  const toUser = bus.ask('a', USER, 'for you', 60_000)
+  assert.equal(inside('close', `${toUser.id}`).status, 0)
+  assert.doesNotMatch(terminal('user', 'inbox').stdout, /Answer:/)
 })
 
-test('the user closes any question, and each asker gets one notice', (t) => {
+test('the user closes any question, and each session that asked gets one notice', (t) => {
   const { bus, terminal } = mailbox(t)
   bus.ask('a', 'b', 'one', 60_000)
   bus.ask('a', 'b', 'two', 60_000)
@@ -134,5 +140,6 @@ test('the user closes any question, and each asker gets one notice', (t) => {
   assert.partialDeepStrictEqual(notices, [{ sender: 'mthop', replyTo: 1 }])
   assert.equal(notices.length, 1)
   assert.match(notices[0]?.body ?? '', /#1, #2\. No reply is expected/)
-  assert.partialDeepStrictEqual(bus.inbox('peek'), [{ sender: 'mthop', replyTo: 3 }])
+  // The user closed its own question, so it is not told.
+  assert.deepEqual(bus.inbox('peek'), [])
 })

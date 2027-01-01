@@ -186,7 +186,7 @@ mthop close 12 13                      # stop waiting, all of them or none
 ```
 
 A session sees and closes only what it asked. In a terminal outside a session you see and close all,
-and each asker is told. No reminder follows, and a late reply still arrives.
+and each session that asked is told. No reminder follows, and a late reply still arrives.
 
 For programs, `asks --json` prints an array of `id`, `sender`, `recipient`, `body`, `sent_at`,
 `reply_by` and `delivered_at` (null while not delivered). `close --json` takes many ids in one call
@@ -198,8 +198,7 @@ message with `needs_reply = 1` so:
 - **open:** not answered, and `reply_by` is set
 - **closed:** not answered, and `reply_by` is null
 
-A question closed before it was delivered gets `needs_reply = 0`, so it is an ordinary message from
-then on, and closing it again is refused.
+This holds whether the question was delivered or not, and closing one again is safe.
 
 ### Your mailbox
 
@@ -270,7 +269,14 @@ is each tool's own permission system. Read
 To let Claude Code send messages without asking, allow only these, never `Bash(mthop:*)`:
 
 ```json
-["Bash(mthop peers)", "Bash(mthop send:*)", "Bash(mthop ask:*)", "Bash(mthop reply:*)"]
+[
+  "Bash(mthop peers)",
+  "Bash(mthop send:*)",
+  "Bash(mthop ask:*)",
+  "Bash(mthop reply:*)",
+  "Bash(mthop asks:*)",
+  "Bash(mthop close:*)"
+]
 ```
 
 ## Alternatives

@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict'
 import { subscribe, unsubscribe } from 'node:diagnostics_channel'
 import { test } from 'node:test'
-import type { Message } from '../src/bus.ts'
+import type { Letter } from '../src/bus.ts'
 import { readProcessList } from '../src/monitor/processes.ts'
 import { introduction, render } from '../src/prompts.ts'
 import { installVersion } from '../src/update.ts'
@@ -25,7 +25,7 @@ test('on Windows, starts neither ps nor npm, which the current folder could supp
 
 test('on Windows, never tells an agent to pass a text as an argument', (t) => {
   t.mock.property(process, 'platform', 'win32')
-  const question: Message = {
+  const question: Letter = {
     id: 5,
     sender: 'a',
     recipient: 'b',
@@ -34,6 +34,7 @@ test('on Windows, never tells an agent to pass a text as an argument', (t) => {
     deliveredAt: null,
     needsReply: true,
     replyTo: null,
+    replyBy: 0,
   }
   for (const said of [introduction('b'), render([question])]) {
     assert.doesNotMatch(said, /mthop (ask|send|reply) \S+ (?!-)/)

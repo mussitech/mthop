@@ -153,9 +153,14 @@ export interface Message {
   deliveredAt: number | null
 }
 
-/** A message in the user's mailbox, with the time by which its sender expects the reply. */
+/** A message with the time by which its sender expects the reply. */
 export interface Letter extends Message {
   replyBy: number | null
+}
+
+/** Whether its reader is still told to answer: a closed question no longer is. */
+export function awaitsReply({ needsReply, replyBy }: Letter): boolean {
+  return needsReply && replyBy !== null
 }
 
 /** What one `closeQuestions` call did. */
@@ -509,9 +514,9 @@ export class Bus {
 
   /**
    * Stops expecting a reply to the questions `ids`, all of them or none. A session gives its name
-   * as `closer` and closes only what it asked. Without one it is the user, and the askers are told.
-   * One not delivered yet no longer tells its reader to answer, which makes it an ordinary
-   * message: closing it again is refused. A late reply still arrives.
+   * as `closer` and closes only what it asked. Without one it is the user, and the sessions that
+   * asked are told. The question keeps `needs_reply`, delivered or not, so closing it again is safe.
+   * A late reply still arrives.
    */
   closeQuestions(closer: string | undefined, ids: number[]): Closing {
     return this.#transaction(() => {
@@ -535,14 +540,9 @@ export class Bus {
           already.push(id)
           continue
         }
-        this.#db
-          .prepare(
-            `UPDATE messages SET reply_by = NULL,
-             needs_reply = iif(delivered_at IS NULL, 0, needs_reply) WHERE id = ?`,
-          )
-          .run(id)
+        this.#db.prepare('UPDATE messages SET reply_by = NULL WHERE id = ?').run(id)
         closed.push(id)
-        if (asker !== closer) askers.push({ asker, id })
+        if (asker !== (closer ?? USER)) askers.push({ asker, id })
       }
       const told = this.#tellAskers(
         askers,
@@ -811,7 +811,7 @@ export class Bus {
   }
 
   /** Takes the oldest pending messages. Taking any also ends the listener's turn, atomically. */
-  receive(name: string): Message[] {
+  receive(name: string): Letter[] {
     if (!this.#get('SELECT 1 FROM messages WHERE recipient = ? AND delivered_at IS NULL', name)) {
       return []
     }
@@ -824,7 +824,7 @@ export class Bus {
         )
         .all(Date.now(), name, MAX_PER_DELIVERY)
       this.#db.prepare('UPDATE sessions SET listener_pid = NULL WHERE name = ?').run(name)
-      return rows.map(toMessage).sort((a, b) => a.id - b.id)
+      return rows.map(toLetter).sort((a, b) => a.id - b.id)
     })
   }
 
