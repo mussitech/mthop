@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict'
 import { spawn } from 'node:child_process'
 import { once } from 'node:events'
-import { existsSync, mkdirSync, renameSync, statSync, writeFileSync } from 'node:fs'
+import { existsSync, mkdirSync, renameSync, statSync, utimesSync, writeFileSync } from 'node:fs'
 import { createServer, Server } from 'node:net'
 import { join } from 'node:path'
 import { test, type TestContext } from 'node:test'
@@ -90,6 +90,15 @@ test('a listener receives what a sender that does not ring committed', WATCH, as
   const looks = t.mock.method(bus, 'receive')
   const waiting = listen(bus, 'b')
   await until(t, () => looks.mock.callCount() > 0)
+  // A new watch on macOS reports nothing until the event loop has started it, so a commit right
+  // after the first look can go unheard. Touch the watched file until the watch causes a look.
+  const first = looks.mock.callCount()
+  await until(t, () => {
+    // Checked before touching, so that no touch is left to wake the listener after this.
+    if (looks.mock.callCount() > first) return true
+    utimesSync(join(directory, 'bus.db-wal'), new Date(), new Date())
+    return false
+  })
   bus.send('a', 'b', 'quiet')
   assert.equal((await waiting)[0]?.body, 'quiet')
   assert.equal(existsSync(join(directory, 'wake', `${process.pid}.sock`)), false)
