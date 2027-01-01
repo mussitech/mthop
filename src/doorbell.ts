@@ -21,7 +21,6 @@ const FOLDER = 'wake'
 /** macOS holds 104 bytes with the final zero, and a longer path would be cut short silently. */
 const MAX_PATH_BYTES = 103
 const KNOCK_MS = 100
-const SIGNALS = ['SIGINT', 'SIGTERM', 'SIGHUP'] as const
 
 export interface Doorbell {
   /**
@@ -44,6 +43,11 @@ function entry(path: string): Stats | undefined {
   } catch {
     return undefined
   }
+}
+
+/** Tells a file from another one that later took its path. */
+function identityOf(found: Stats): string {
+  return `${found.ino}:${found.birthtimeMs}`
 }
 
 /** Whether the folder of the sockets is a real one of this user, and not a link elsewhere. */
@@ -80,6 +84,11 @@ function knock(path: string): Promise<string | null> {
   })
 }
 
+/** A socket under this very pid is from an earlier process that had it, unless it answers. */
+function isNoOther(pid: number): boolean {
+  return pid === process.pid || !isAlive(pid)
+}
+
 /**
  * Removes the sockets that killed listeners left behind. Both signs are needed: a sandbox may
  * hide a live process, or refuse the connection for reasons of its own.
@@ -87,10 +96,13 @@ function knock(path: string): Promise<string | null> {
 async function sweep(folder: string): Promise<void> {
   for (const name of readdirSync(folder)) {
     const pid = Number(/^([1-9]\d*)\.sock$/.exec(name)?.[1])
-    // One under this very pid is from an earlier process that had it, unless it answers.
-    if (!pid || (pid !== process.pid && isAlive(pid))) continue
+    if (!pid || !isNoOther(pid)) continue
     const path = join(folder, name)
-    if (entry(path)?.isSocket() && (await knock(path)) === 'ECONNREFUSED') remove(path)
+    const found = entry(path)
+    if (!found?.isSocket() || (await knock(path)) !== 'ECONNREFUSED') continue
+    // A new listener with this pid may have taken the path during the knock.
+    const current = entry(path)
+    if (current && identityOf(current) === identityOf(found) && isNoOther(pid)) remove(path)
   }
 }
 
@@ -111,24 +123,6 @@ function serve(path: string, onRing: () => void): Promise<Server | undefined> {
   })
 }
 
-/** Removes the socket when the process ends early. Returns how to stop doing so. */
-function removeOnExit(path: string): () => void {
-  const onExit = () => {
-    remove(path)
-  }
-  const onSignal = (signal: NodeJS.Signals) => {
-    remove(path)
-    // Ends the process as the signal would have, unless someone else is handling it.
-    if (process.listenerCount(signal) === 0) process.kill(process.pid, signal)
-  }
-  process.once('exit', onExit)
-  for (const signal of SIGNALS) process.once(signal, onSignal)
-  return () => {
-    process.off('exit', onExit)
-    for (const signal of SIGNALS) process.off(signal, onSignal)
-  }
-}
-
 /** This process's socket. Undefined where there can be none, such as in some sandboxes. */
 async function openSocket(
   directory: string,
@@ -147,10 +141,8 @@ async function openSocket(
   }
   const server = await serve(path, onRing)
   if (!server) return undefined
-  const forget = removeOnExit(path)
+  // Closing also removes the socket file. A process that is killed leaves it to the next sweep.
   const close = () => {
-    forget()
-    // Also removes the socket file.
     server.close()
   }
   try {
@@ -171,7 +163,7 @@ function watchBus(directory: string, onChange: () => void) {
     /** Starts over when the file is another one by now. True when it started to watch. */
     follow(): boolean {
       const found = entry(file)
-      const identity = found?.isFile() ? `${found.ino}:${found.birthtimeMs}` : undefined
+      const identity = found?.isFile() ? identityOf(found) : undefined
       if (identity === watched) return false
       watcher?.close()
       watcher = undefined
@@ -197,6 +189,7 @@ function watchBus(directory: string, onChange: () => void) {
 /** Never fails: without a socket or a watch, `wait` still returns after its time. */
 export async function openDoorbell(directory: string): Promise<Doorbell> {
   let rung = false
+  let closed = false
   let wake: (() => void) | undefined
   const ringing = () => {
     if (wake) wake()
@@ -207,6 +200,7 @@ export async function openDoorbell(directory: string): Promise<Doorbell> {
   const closeSocket = await openSocket(directory, ringing)
   return {
     wait(ms) {
+      if (closed) return Promise.resolve()
       // What was committed before a new watch started would go unnoticed, so look right away.
       if (bus.follow()) rung = true
       if (rung) {
@@ -224,6 +218,8 @@ export async function openDoorbell(directory: string): Promise<Doorbell> {
       })
     },
     close() {
+      closed = true
+      wake?.()
       bus.close()
       closeSocket?.()
     },
