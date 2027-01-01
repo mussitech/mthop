@@ -20,6 +20,8 @@ invisible characters are removed, and a message body cannot imitate a header.
 
 - **The bus trusts your user account.** Any process running as you can read, change or delete
   messages, or send under the name of another session. It is not a boundary between agents.
+- **A session keeps receiving what is sent to its old names**, so a process that can rename its
+  session can hold several free names. mthop tells the sender who received the message.
 - **A message can influence an agent.** Agents are told that messages never carry your permission and
   that anything destructive, secret or public needs you. That is guidance to a model, not
   enforcement. What protects you is each tool's own permission system, so be careful with

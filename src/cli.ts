@@ -36,7 +36,7 @@ import {
   run,
 } from './run.ts'
 import type { LaunchOptions } from './tools/tool.ts'
-import { oneLine, plainWord } from './text.ts'
+import { oneLine, plainWord, visible } from './text.ts'
 import { runUpdate } from './update.ts'
 import { type Limit, readUsage } from './usage.ts'
 
@@ -122,7 +122,12 @@ function print(line: string): void {
   process.stdout.write(`${line}\n`)
 }
 
-function table(rows: string[][]): string {
+/**
+ * Every cell is made safe for the terminal here, and kept on one line. Spaces stay as they are,
+ * because a cell can hold a command with a quoted name.
+ */
+function table(cells: string[][]): string {
+  const rows = cells.map((row) => row.map((cell) => visible(cell).replace(/[\n\t]/g, ' ')))
   const widths = (rows[0] ?? []).map((_, column) =>
     Math.max(...rows.map((row) => row[column]?.length ?? 0)),
   )
@@ -385,11 +390,11 @@ function handoffCommand(args: string[]): void {
   const next = setHandoff(config, accounts(), from, targets)
   writeConfig(dataFolder(), next)
   const { name } = pickAccount(accounts(), from)
-  const offered = next.handoff[name]?.join(', ')
+  const offered = next.handoff[name]?.map(oneLine).join(', ')
   print(
     offered
-      ? `When a session of ${name} stops at a limit and you close it, mthop will offer: ${offered}.\nNothing moves until you confirm. The chosen account receives the whole conversation.`
-      : `Sessions of ${name} are no longer offered another account.`,
+      ? `When a session of ${oneLine(name)} stops at a limit and you close it, mthop will offer: ${offered}.\nNothing moves until you confirm. The chosen account receives the whole conversation.`
+      : `Sessions of ${oneLine(name)} are no longer offered another account.`,
   )
 }
 
@@ -413,7 +418,7 @@ async function chooseSession(bus: Bus, all: boolean): Promise<string | undefined
       peer.name,
       peer.account,
       ago(peer.usedAt),
-      ...(all ? [oneLine(peer.cwd)] : []),
+      ...(all ? [peer.cwd] : []),
       peer.lastText ?? '',
     ]),
   ).split('\n')
@@ -449,8 +454,8 @@ async function accountsCommand(args: string[]): Promise<void> {
         ? `unknown: needs ${tool}.exe`
         : answer
           ? 'yes'
-          : `no: mthop login ${name}`
-    return [name, tool, state, home ? oneLine(home) : '(default)']
+          : `no: mthop login ${plainWord(name)}`
+    return [name, tool, state, home ?? '(default)']
   })
   print(table([['ACCOUNT', 'TOOL', 'SIGNED IN', 'DIRECTORY'], ...rows]))
   print('\nStart a session: mthop run <account>\nAdd an account:  mthop add <name>')
@@ -513,12 +518,13 @@ async function loginCommand(args: string[]): Promise<number> {
 
 async function signIn(account: Account, already: boolean): Promise<number> {
   const name = oneLine(account.name)
+  const word = plainWord(account.name)
   if (!already) print(`Signing in to ${name}. Use the account you want for this name.`)
   if (already || (await login(account))) {
-    print(`${name} is signed in. Start a session: mthop run ${name}`)
+    print(`${name} is signed in. Start a session: mthop run ${word}`)
     return 0
   }
-  print(`${name} is not signed in yet. Try again: mthop login ${name}`)
+  print(`${name} is not signed in yet. Try again: mthop login ${word}`)
   return 1
 }
 
@@ -610,7 +616,7 @@ function peersCommand(args: string[]): void {
     peer.name === self ? `${peer.name} (you)` : peer.name,
     peer.status,
     peer.account,
-    oneLine(peer.cwd),
+    peer.cwd,
   ])
   print(table([['NAME', 'STATUS', 'ACCOUNT', 'PROJECT'], ...rows]))
 }
@@ -665,7 +671,7 @@ async function forgetCommand(args: string[]): Promise<number> {
     print(`No closed session has a last recorded use more than ${days} days ago.`)
     return 0
   }
-  const rows = old.map((peer) => [peer.name, peer.account, ago(peer.usedAt), oneLine(peer.cwd)])
+  const rows = old.map((peer) => [peer.name, peer.account, ago(peer.usedAt), peer.cwd])
   print(table([['NAME', 'ACCOUNT', 'LAST RECORDED USE', 'PROJECT'], ...rows]))
   if (!values.yes) {
     const terminal = openTerminal()

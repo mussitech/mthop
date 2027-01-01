@@ -73,24 +73,27 @@ const MIGRATIONS = [
  * not change and an older mthop opens the same bus. Released entries never change; new ones are added.
  *
  * `renames` leads from each name a session had to the one it has now. Triggers keep it, because they
- * also run for an older mthop that renames, starts or forgets sessions without knowing the table:
- * no name of a session is ever an old name, and an old name never outlives the session it leads to.
+ * also run for an older mthop that renames, starts or forgets sessions without knowing the table.
+ * Once a second session takes an old name, `new_name` stays NULL: the name leads nowhere for good.
+ * An old name that leads somewhere is no session's name, and does not outlive that session.
  * A start that replaces a row of the same name does not fire the delete trigger.
  */
 const EXTENSIONS = [
   `
   CREATE TABLE IF NOT EXISTS renames (
     old_name TEXT PRIMARY KEY,
-    new_name TEXT NOT NULL
+    new_name TEXT
   ) STRICT;
   CREATE TRIGGER IF NOT EXISTS renames_on_start AFTER INSERT ON sessions BEGIN
-    DELETE FROM renames WHERE old_name = NEW.name;
+    UPDATE renames SET new_name = NULL WHERE old_name = NEW.name;
   END;
   CREATE TRIGGER IF NOT EXISTS renames_on_rename AFTER UPDATE OF name ON sessions
   WHEN OLD.name <> NEW.name BEGIN
-    DELETE FROM renames WHERE old_name = NEW.name;
+    DELETE FROM renames WHERE old_name = NEW.name AND new_name = OLD.name;
+    UPDATE renames SET new_name = NULL WHERE old_name = NEW.name;
     UPDATE renames SET new_name = NEW.name WHERE new_name = OLD.name;
-    INSERT OR REPLACE INTO renames (old_name, new_name) VALUES (OLD.name, NEW.name);
+    INSERT INTO renames (old_name, new_name) SELECT OLD.name, NEW.name
+      WHERE NOT EXISTS (SELECT 1 FROM renames WHERE old_name = OLD.name);
   END;
   CREATE TRIGGER IF NOT EXISTS renames_on_removal AFTER DELETE ON sessions BEGIN
     DELETE FROM renames WHERE new_name = OLD.name;
@@ -205,7 +208,7 @@ function toMessage(row: Row): Message {
 export function assertValidName(name: string): void {
   if (!/^[a-z0-9][a-z0-9._-]{0,63}$/i.test(name) || RESERVED.includes(name)) {
     throw new UserError(
-      `Invalid session name "${name}": use up to 64 letters, digits, ".", "_" or "-" (${RESERVED.join(', ')} are reserved).`,
+      `Invalid session name "${oneLine(name)}": use up to 64 letters, digits, ".", "_" or "-" (${RESERVED.join(', ')} are reserved).`,
     )
   }
 }
@@ -279,14 +282,11 @@ export class Bus {
   /** Returns how to put back what the name held, for a session whose tool could not start. */
   register(session: Session): () => void {
     assertValidName(session.name)
-    const { previous, renames } = this.#transaction(() => {
+    const previous = this.#transaction(() => {
       if (this.isOnline(session.name)) {
         throw new UserError(`A session named "${session.name}" is already running.`)
       }
       const row = this.#get('SELECT * FROM sessions WHERE name = ?', session.name)
-      const known = this.#db
-        .prepare('SELECT old_name, new_name FROM renames WHERE old_name = ? OR new_name = ?')
-        .all(session.name, session.name)
       this.#db
         .prepare(
           'INSERT OR REPLACE INTO sessions (name, account, cwd, pid, agent, conversation, transcript, used_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?)',
@@ -301,32 +301,27 @@ export class Bus {
           session.transcript,
           Date.now(),
         )
-      return { previous: row, renames: known }
+      return row
     })
     return () => {
-      this.#restore(session, previous, renames)
+      this.#restore(session, previous)
     }
   }
 
   /** Does nothing when another launcher has the name by now. */
-  #restore({ name, pid }: Session, previous: Row | undefined, renames: Row[]): void {
+  #restore({ name, pid }: Session, previous: Row | undefined): void {
     this.#transaction(() => {
-      const ours = this.#db.prepare('DELETE FROM sessions WHERE name = ? AND pid = ?')
-      if (ours.run(name, pid).changes === 0) return
-      if (previous) {
-        const columns = Object.keys(previous)
-        const slots = columns.map(() => '?').join(', ')
-        this.#db
-          .prepare(`INSERT INTO sessions (${columns.join(', ')}) VALUES (${slots})`)
-          .run(...Object.values(previous))
+      if (!this.#get('SELECT 1 FROM sessions WHERE name = ? AND pid = ?', name, pid)) return
+      if (!previous) {
+        this.#db.prepare('DELETE FROM sessions WHERE name = ?').run(name)
+        return
       }
-      // Only what still holds: a name taken meanwhile stays with who has it.
-      const back = this.#db.prepare(
-        `INSERT OR IGNORE INTO renames (old_name, new_name) SELECT ?1, ?2
-         WHERE EXISTS (SELECT 1 FROM sessions WHERE name = ?2)
-         AND NOT EXISTS (SELECT 1 FROM sessions WHERE name = ?1)`,
-      )
-      for (const row of renames) back.run(text(row, 'old_name'), text(row, 'new_name'))
+      // Replacing fires no delete trigger, so the old names that lead here stay.
+      const columns = Object.keys(previous)
+      const slots = columns.map(() => '?').join(', ')
+      this.#db
+        .prepare(`INSERT OR REPLACE INTO sessions (${columns.join(', ')}) VALUES (${slots})`)
+        .run(...Object.values(previous))
     })
   }
 
@@ -481,21 +476,32 @@ export class Bus {
     return toSession(row)
   }
 
-  /** The current name of the session once called `name`. A session that has it now comes first. */
-  #renamed(name: string): string | undefined {
+  /** Whether a session was once called `name`, so a new one must not get it unasked. */
+  isOldName(name: string): boolean {
+    return this.#get('SELECT 1 FROM renames WHERE old_name = ?', name) !== undefined
+  }
+
+  /**
+   * The current name of the session once called `name`, or null when more than one used it.
+   * Undefined when it is no old name, or a session has it now.
+   */
+  #renamed(name: string): string | null | undefined {
     const row = this.#get(
-      `SELECT new_name FROM renames WHERE old_name = ?1
-       AND NOT EXISTS (SELECT 1 FROM sessions WHERE name = ?1)`,
+      `SELECT new_name FROM renames WHERE old_name = ?
+       AND NOT EXISTS (SELECT 1 FROM sessions WHERE name = ?)`,
+      name,
       name,
     )
-    return row && text(row, 'new_name')
+    return row && optionalText(row, 'new_name')
   }
 
   /** Only messages follow an old name. Everything else says the new one, and does nothing. */
   #unknown(name: string): string {
     const current = this.#renamed(name)
-    const now = current === undefined ? '' : `: it was renamed to "${current}"`
-    return `No session named "${name}"${now}`
+    let why = ''
+    if (current === null) why = ': more than one session has used that name'
+    else if (current !== undefined) why = `: it was renamed to "${oneLine(current)}"`
+    return `No session named "${oneLine(name)}"${why}`
   }
 
   /** Remembers which conversation the session is in, so that it can be resumed. */
@@ -593,7 +599,7 @@ export class Bus {
       const recipient = this.#renamed(address) ?? address
       if (sender === recipient) throw new UserError('A session cannot message itself.')
       if (!this.#get('SELECT 1 FROM sessions WHERE name = ?', recipient)) {
-        throw new UserError(`No session named "${recipient}". Run "mthop peers" to list them.`)
+        throw new UserError(`${this.#unknown(recipient)}. Run "mthop peers" to list them.`)
       }
       if (sender !== TERMINAL && !this.#get('SELECT 1 FROM sessions WHERE name = ?', sender)) {
         throw new UserError('MTHOP_SESSION does not name a session on the bus.')

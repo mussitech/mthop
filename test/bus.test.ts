@@ -9,6 +9,7 @@ import { Bus, MAX_BODY_BYTES, MAX_MESSAGES_PER_MINUTE } from '../src/bus.ts'
 import { listen } from '../src/listen.ts'
 import { DataFolder } from '../src/private.ts'
 import { render } from '../src/prompts.ts'
+import { defaultName } from '../src/run.ts'
 import {
   assertPrivate,
   busWithTwoSessions,
@@ -222,10 +223,37 @@ test('an old name leads through renames, and a session that takes it comes first
   bus.register(session({ pid: deadPid() }))
   assert.equal(bus.send('a', 'c', 'real').recipient, 'c')
   bus.forget(['c'])
-  assert.throws(() => bus.send('a', 'c', 'gone'), /No session named "c"\./)
+  assert.throws(() => bus.send('a', 'c', 'gone'), /more than one session/)
   assert.equal(bus.send('a', 'd', 'still').recipient, 'e')
   bus.forget(['e'])
   assert.throws(() => bus.send('a', 'd', 'gone'), /No session named "d"\./)
+})
+
+test('an old name that a second session takes leads to neither', (t) => {
+  const bus = busWithTwoSessions(t)
+  bus.register(session({ name: 'foo' }))
+  bus.rename('foo', 'backend')
+  bus.register(session({ name: 'foo' }))
+  assert.equal(bus.send('a', 'foo', 'real').recipient, 'foo')
+  bus.rename('foo', 'frontend')
+  assert.throws(() => bus.send('a', 'foo', 'which one'), /more than one session/)
+
+  // Back to its own old name, the same session is not a second one.
+  bus.rename('b', 'web')
+  bus.rename('web', 'b')
+  bus.rename('b', 'api')
+  assert.equal(bus.send('a', 'b', 'still one').recipient, 'api')
+})
+
+test('a failed resume keeps the old names, and an automatic name takes none', (t) => {
+  const bus = busWithTwoSessions(t)
+  bus.register(session({ name: 'app-claude', pid: deadPid() }))
+  bus.rename('app-claude', 'backend')
+  const restore = bus.register(session({ name: 'backend' }))
+  restore()
+  assert.equal(bus.isOnline('backend'), false)
+  assert.equal(bus.send('a', 'app-claude', 'kept').recipient, 'backend')
+  assert.equal(defaultName(bus, '/projects/app', 'claude'), 'app-claude-2')
 })
 
 test('a version 5 bus gains old names, which an older mthop cannot leave stale', (t) => {
@@ -255,6 +283,12 @@ test('a version 5 bus gains old names, which an older mthop cannot leave stale',
   db.exec(`DELETE FROM sessions WHERE name = 'web';
     INSERT OR REPLACE INTO sessions (name, account, cwd, pid) VALUES ('web', 'claude', '/', 0)`)
   assert.throws(() => bus.send('a', 'b', 'to a stranger'), /No session named "b"\./)
+
+  // Two sessions in a row go by "web", the second started and renamed as 0.1.7 does.
+  db.exec(`UPDATE sessions SET name = 'api' WHERE name = 'web';
+    INSERT OR REPLACE INTO sessions (name, account, cwd, pid) VALUES ('web', 'claude', '/', 0);
+    UPDATE sessions SET name = 'app' WHERE name = 'web'`)
+  assert.throws(() => bus.send('a', 'web', 'which one'), /more than one session/)
 })
 
 test('forgetting is all or nothing, and a new session with the name inherits nothing', (t) => {
