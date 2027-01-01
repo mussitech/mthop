@@ -54,6 +54,7 @@ For agy, open or closed, and for closed Claude Code sessions: `mthop rename api 
 does not reach the bus, because agy also makes up titles and does not say which ones are yours.
 
 The conversation, the history and the messages waiting for it move to the new name.
+Messages sent to the old name still reach it, until another session takes that name.
 
 ## Continue on another account
 

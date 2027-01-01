@@ -211,6 +211,52 @@ test('a rename keeps messages, replies and a waiting listener', async (t) => {
   }, /Invalid session name/)
 })
 
+test('an old name leads through renames, and a session that takes it comes first', (t) => {
+  const bus = busWithTwoSessions(t)
+  bus.register(session({ pid: deadPid() }))
+  bus.rename('c', 'd')
+  bus.rename('d', 'e')
+  assert.equal(bus.send('a', 'c', 'chain').recipient, 'e')
+  assert.throws(() => bus.session('c'), /renamed to "e"/)
+
+  bus.register(session({ pid: deadPid() }))
+  assert.equal(bus.send('a', 'c', 'real').recipient, 'c')
+  bus.forget(['c'])
+  assert.throws(() => bus.send('a', 'c', 'gone'), /No session named "c"\./)
+  assert.equal(bus.send('a', 'd', 'still').recipient, 'e')
+  bus.forget(['e'])
+  assert.throws(() => bus.send('a', 'd', 'gone'), /No session named "d"\./)
+})
+
+test('a version 5 bus gains old names, which an older mthop cannot leave stale', (t) => {
+  const directory = temporaryDirectory(t)
+  const open = () => new Bus(DataFolder.resolve(directory))
+  const first = open()
+  first.register(session({ name: 'a' }))
+  first.register(session({ name: 'b' }))
+  first.send('a', 'b', 'kept')
+  first.close()
+  const db = new DatabaseSync(join(directory, 'bus.db'))
+  t.after(() => {
+    db.close()
+  })
+  db.exec(`DROP TRIGGER renames_on_start; DROP TRIGGER renames_on_rename;
+    DROP TRIGGER renames_on_removal; DROP TABLE renames;`)
+  const bus = open()
+  t.after(() => {
+    bus.close()
+  })
+  assert.equal(db.prepare('PRAGMA user_version').get()?.['user_version'], 5)
+  assert.equal(bus.history(5)[0]?.body, 'kept')
+
+  // The statements of 0.1.7: a rename, then forgetting the session and starting another one.
+  db.exec("UPDATE sessions SET name = 'web' WHERE name = 'b'")
+  assert.equal(bus.send('a', 'b', 'follows').recipient, 'web')
+  db.exec(`DELETE FROM sessions WHERE name = 'web';
+    INSERT OR REPLACE INTO sessions (name, account, cwd, pid) VALUES ('web', 'claude', '/', 0)`)
+  assert.throws(() => bus.send('a', 'b', 'to a stranger'), /No session named "b"\./)
+})
+
 test('forgetting is all or nothing, and a new session with the name inherits nothing', (t) => {
   const bus = busWithTwoSessions(t)
   bus.register(session({ pid: process.ppid }))

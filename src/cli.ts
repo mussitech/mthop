@@ -26,7 +26,15 @@ import type { FilterMode, SortKey, TimeWindow } from './monitor/types.ts'
 import { pick } from './picker.ts'
 import { DataFolder } from './private.ts'
 import { render } from './prompts.ts'
-import { type Ended, needsBrief, providerOf, resume, resumeFromBrief, run } from './run.ts'
+import {
+  closedSession,
+  type Ended,
+  needsBrief,
+  providerOf,
+  resume,
+  resumeFromBrief,
+  run,
+} from './run.ts'
 import type { LaunchOptions } from './tools/tool.ts'
 import { oneLine, plainWord } from './text.ts'
 import { runUpdate } from './update.ts'
@@ -257,7 +265,7 @@ async function askAboutTakenName(
   const terminal = openTerminal()
   const saved = bus.peers().find((peer) => peer.name === name)
   if (!terminal || !saved) return 'refuse'
-  const details = [saved.account, saved.agent && `agent ${saved.agent}`, ago(saved.usedAt)]
+  const details = [oneLine(saved.account), saved.agent && `agent ${saved.agent}`, ago(saved.usedAt)]
   const title = [
     `"${name}" already has a conversation (${details.filter(Boolean).join(', ')})`,
     ...(saved.lastText ? [`Last: ${saved.lastText.slice(0, 70)}`] : []),
@@ -266,7 +274,9 @@ async function askAboutTakenName(
   const otherAgent = (agent ?? null) !== saved.agent
   const keeps = otherAgent ? ` with ${saved.agent ? `agent ${saved.agent}` : 'no agent'}` : ''
   const moves =
-    account.name === saved.account ? '' : ` on ${account.name}, which receives its whole history`
+    account.name === saved.account
+      ? ''
+      : ` on ${oneLine(account.name)}, which receives its whole history`
   const starts = otherAgent && agent ? ` with agent ${agent}` : ''
   const restart = {
     value: 'replace',
@@ -298,17 +308,15 @@ async function resumeCommand(args: string[]): Promise<number> {
   if (!name) return CANCELLED_EXIT_CODE
   const options = { dangerous: values.dangerous, prompt: prompt.join(' ') || undefined, extraArgs }
   const { on } = values
-  const ended =
-    on !== undefined && needsBrief(bus, name, accounts(), on)
-      ? await resumeFromBrief(
-          bus,
-          name,
-          accounts(),
-          on,
-          options,
-          briefQuestion(name, pickAccount(accounts(), on), options),
-        )
-      : await resume(bus, name, accounts(), on, options)
+  let ended: Ended | undefined
+  if (on !== undefined && needsBrief(bus, name, accounts(), on)) {
+    // First, so that a session with nothing to move does not ask for a terminal.
+    closedSession(bus, name)
+    const confirm = briefQuestion(name, pickAccount(accounts(), on), options)
+    ended = await resumeFromBrief(bus, name, accounts(), on, options, confirm)
+  } else {
+    ended = await resume(bus, name, accounts(), on, options)
+  }
   return ended ? await followHandoffs(bus, ended) : CANCELLED_EXIT_CODE
 }
 
@@ -489,7 +497,7 @@ async function addCommand(args: string[]): Promise<number> {
   const isNew = !config.accounts[account.name] && !isClaudeHome(account.home)
   const added = { ...config.accounts, [account.name]: account.home }
   writeConfig(dataFolder(), { ...config, accounts: added })
-  print(`Added ${account.name} (${oneLine(account.home)}).`)
+  print(`Added ${oneLine(account.name)} (${oneLine(account.home)}).`)
   if (isNew) {
     print('It starts empty: plugins, settings, agents and skills of other accounts are not copied.')
   }
@@ -504,12 +512,13 @@ async function loginCommand(args: string[]): Promise<number> {
 }
 
 async function signIn(account: Account, already: boolean): Promise<number> {
-  if (!already) print(`Signing in to ${account.name}. Use the account you want for this name.`)
+  const name = oneLine(account.name)
+  if (!already) print(`Signing in to ${name}. Use the account you want for this name.`)
   if (already || (await login(account))) {
-    print(`${account.name} is signed in. Start a session: mthop run ${account.name}`)
+    print(`${name} is signed in. Start a session: mthop run ${name}`)
     return 0
   }
-  print(`${account.name} is not signed in yet. Try again: mthop login ${account.name}`)
+  print(`${name} is not signed in yet. Try again: mthop login ${name}`)
   return 1
 }
 
@@ -682,13 +691,14 @@ async function addressAndText(positionals: string[], usage: string): Promise<[st
   return [address, fromStdin ? await readAll(process.stdin) : words.join(' ')]
 }
 
-function report(bus: Bus, { id, recipient }: Message): void {
+function report(bus: Bus, { id, recipient }: Message, address = recipient): void {
   const note = !bus.isOnline(recipient)
     ? ' (offline: kept for its next session)'
     : bus.session(recipient).limit === null
       ? ''
       : ' (stopped at a limit: kept until it continues)'
-  print(`Sent #${id} to ${recipient}${note}.`)
+  const renamed = address === recipient ? '' : `, the new name of ${address}`
+  print(`Sent #${id} to ${recipient}${renamed}${note}.`)
 }
 
 /** Posts to one session, or to every other open one. Returns the exit code. */
@@ -699,7 +709,7 @@ function deliver(
   post: (name: string) => Message,
 ): number {
   if (recipient !== EVERYONE) {
-    report(bus, post(recipient))
+    report(bus, post(recipient), recipient)
     return 0
   }
   const open = bus.peers().filter((peer) => peer.status !== 'offline' && peer.name !== sender)

@@ -68,6 +68,36 @@ const MIGRATIONS = [
 `,
 ]
 
+/**
+ * What a bus has besides its schema, created on every open where missing, so the schema version does
+ * not change and an older mthop opens the same bus. Released entries never change; new ones are added.
+ *
+ * `renames` leads from each name a session had to the one it has now. Triggers keep it, because they
+ * also run for an older mthop that renames, starts or forgets sessions without knowing the table:
+ * no name of a session is ever an old name, and an old name never outlives the session it leads to.
+ * A start that replaces a row of the same name does not fire the delete trigger.
+ */
+const EXTENSIONS = [
+  `
+  CREATE TABLE IF NOT EXISTS renames (
+    old_name TEXT PRIMARY KEY,
+    new_name TEXT NOT NULL
+  ) STRICT;
+  CREATE TRIGGER IF NOT EXISTS renames_on_start AFTER INSERT ON sessions BEGIN
+    DELETE FROM renames WHERE old_name = NEW.name;
+  END;
+  CREATE TRIGGER IF NOT EXISTS renames_on_rename AFTER UPDATE OF name ON sessions
+  WHEN OLD.name <> NEW.name BEGIN
+    DELETE FROM renames WHERE old_name = NEW.name;
+    UPDATE renames SET new_name = NEW.name WHERE new_name = OLD.name;
+    INSERT OR REPLACE INTO renames (old_name, new_name) VALUES (OLD.name, NEW.name);
+  END;
+  CREATE TRIGGER IF NOT EXISTS renames_on_removal AFTER DELETE ON sessions BEGIN
+    DELETE FROM renames WHERE new_name = OLD.name;
+  END;
+`,
+]
+
 export interface Session {
   name: string
   account: string
@@ -238,6 +268,7 @@ export class Bus {
       }
       for (const migration of MIGRATIONS.slice(version)) this.#db.exec(migration)
       this.#db.exec(`PRAGMA user_version = ${MIGRATIONS.length}`)
+      for (const extension of EXTENSIONS) this.#db.exec(extension)
     })
   }
 
@@ -248,11 +279,14 @@ export class Bus {
   /** Returns how to put back what the name held, for a session whose tool could not start. */
   register(session: Session): () => void {
     assertValidName(session.name)
-    const previous = this.#transaction(() => {
+    const { previous, renames } = this.#transaction(() => {
       if (this.isOnline(session.name)) {
         throw new UserError(`A session named "${session.name}" is already running.`)
       }
       const row = this.#get('SELECT * FROM sessions WHERE name = ?', session.name)
+      const known = this.#db
+        .prepare('SELECT old_name, new_name FROM renames WHERE old_name = ? OR new_name = ?')
+        .all(session.name, session.name)
       this.#db
         .prepare(
           'INSERT OR REPLACE INTO sessions (name, account, cwd, pid, agent, conversation, transcript, used_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?)',
@@ -267,23 +301,32 @@ export class Bus {
           session.transcript,
           Date.now(),
         )
-      return row
+      return { previous: row, renames: known }
     })
     return () => {
-      this.#restore(session, previous)
+      this.#restore(session, previous, renames)
     }
   }
 
   /** Does nothing when another launcher has the name by now. */
-  #restore({ name, pid }: Session, previous: Row | undefined): void {
+  #restore({ name, pid }: Session, previous: Row | undefined, renames: Row[]): void {
     this.#transaction(() => {
       const ours = this.#db.prepare('DELETE FROM sessions WHERE name = ? AND pid = ?')
-      if (ours.run(name, pid).changes === 0 || !previous) return
-      const columns = Object.keys(previous)
-      const slots = columns.map(() => '?').join(', ')
-      this.#db
-        .prepare(`INSERT INTO sessions (${columns.join(', ')}) VALUES (${slots})`)
-        .run(...Object.values(previous))
+      if (ours.run(name, pid).changes === 0) return
+      if (previous) {
+        const columns = Object.keys(previous)
+        const slots = columns.map(() => '?').join(', ')
+        this.#db
+          .prepare(`INSERT INTO sessions (${columns.join(', ')}) VALUES (${slots})`)
+          .run(...Object.values(previous))
+      }
+      // Only what still holds: a name taken meanwhile stays with who has it.
+      const back = this.#db.prepare(
+        `INSERT OR IGNORE INTO renames (old_name, new_name) SELECT ?1, ?2
+         WHERE EXISTS (SELECT 1 FROM sessions WHERE name = ?2)
+         AND NOT EXISTS (SELECT 1 FROM sessions WHERE name = ?1)`,
+      )
+      for (const row of renames) back.run(text(row, 'old_name'), text(row, 'new_name'))
     })
   }
 
@@ -325,7 +368,7 @@ export class Bus {
         const row = this.#get('SELECT pid, used_at FROM sessions WHERE name = ?', name)
         if (!row) {
           throw new UserError(
-            `No session named "${name}". Nothing was removed. Run "mthop peers" to list them.`,
+            `${this.#unknown(name)}. Nothing was removed. Run "mthop peers" to list them.`,
           )
         }
         if (isRunning(row)) {
@@ -434,8 +477,25 @@ export class Bus {
 
   session(name: string): Session {
     const row = this.#get('SELECT * FROM sessions WHERE name = ?', name)
-    if (!row) throw new UserError(`No session named "${name}". Run "mthop peers" to list them.`)
+    if (!row) throw new UserError(`${this.#unknown(name)}. Run "mthop peers" to list them.`)
     return toSession(row)
+  }
+
+  /** The current name of the session once called `name`. A session that has it now comes first. */
+  #renamed(name: string): string | undefined {
+    const row = this.#get(
+      `SELECT new_name FROM renames WHERE old_name = ?1
+       AND NOT EXISTS (SELECT 1 FROM sessions WHERE name = ?1)`,
+      name,
+    )
+    return row && text(row, 'new_name')
+  }
+
+  /** Only messages follow an old name. Everything else says the new one, and does nothing. */
+  #unknown(name: string): string {
+    const current = this.#renamed(name)
+    const now = current === undefined ? '' : `: it was renamed to "${current}"`
+    return `No session named "${name}"${now}`
   }
 
   /** Remembers which conversation the session is in, so that it can be resumed. */
@@ -520,7 +580,8 @@ export class Bus {
     })
   }
 
-  #post(sender: string, recipient: string, rawBody: string, link: ReplyLink = {}): Message {
+  /** Reaches a renamed session by its old name too: the message returned has the current one. */
+  #post(sender: string, address: string, rawBody: string, link: ReplyLink = {}): Message {
     const body = visible(rawBody).trim()
     if (body === '') throw new UserError('The message is empty.')
     if (Buffer.byteLength(body) > MAX_BODY_BYTES) {
@@ -528,8 +589,9 @@ export class Bus {
         `The message is over ${MAX_BODY_BYTES / 1024} KiB. Write it to a file and send the path.`,
       )
     }
-    if (sender === recipient) throw new UserError('A session cannot message itself.')
     return this.#transaction(() => {
+      const recipient = this.#renamed(address) ?? address
+      if (sender === recipient) throw new UserError('A session cannot message itself.')
       if (!this.#get('SELECT 1 FROM sessions WHERE name = ?', recipient)) {
         throw new UserError(`No session named "${recipient}". Run "mthop peers" to list them.`)
       }

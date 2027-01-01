@@ -110,7 +110,7 @@ export async function resume(
   // Another tool goes through `resumeFromBrief`, which asks first.
   if (account.tool !== previous.tool) {
     throw new UserError(
-      `"${name}" holds a conversation of ${TOOLS[previous.tool]}, which ${TOOLS[account.tool]} cannot open. To start there with a brief of it: mthop resume ${name} --on ${oneLine(account.name)}`,
+      `"${name}" holds a conversation of ${TOOLS[previous.tool]}, which ${TOOLS[account.tool]} cannot open. To start there with a brief of it: mthop resume ${plainWord(name)} --on ${plainWord(account.name)}`,
     )
   }
   const switched = session.transcript !== null && account.name !== previous.name
@@ -122,7 +122,8 @@ export async function resume(
   return await start(bus, { ...next, pid: process.pid }, account, options, env)
 }
 
-function closedSession(bus: Bus, name: string): Session & { conversation: string } {
+/** The session, when it can be reopened: closed, with a saved conversation. */
+export function closedSession(bus: Bus, name: string): Session & { conversation: string } {
   const session = bus.session(name)
   if (bus.isOnline(name)) throw new UserError(`"${name}" is still running. Close it first.`)
   const { conversation } = session

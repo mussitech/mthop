@@ -8,7 +8,9 @@ public issue. Only the latest version gets fixes.
 
 ## What mthop protects
 
-`~/.mthop` is readable only by your user, and nothing listens on the network. The commands that start
+`~/.mthop` is readable only by your user, and nothing listens on the network. On macOS and Linux,
+mthop follows `MTHOP_HOME`, or `~/.mthop`, if it is a link, so it must lead to a folder that only you
+control. The commands that start
 sessions, switch accounts, sign in, delete a session, install updates (`mthop update`), or terminate
 a process in `mthop monitor` (`k`) refuse to run inside a session. That stops an
 agent that may only run mthop, not one that may run any command. Senders must be on the bus,
