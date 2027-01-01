@@ -178,6 +178,29 @@ API-equivalent costs from token counts, not subscription billing.
 Both take `all` for every other open session, so one session can watch over the rest: _"ask all what
 they are working on and sum it up"_. Each session that answers spends tokens of its account.
 
+A question that will never be answered can be closed:
+
+```sh
+mthop asks                             # questions still waiting for a reply, oldest first
+mthop close 12 13                      # stop waiting, all of them or none
+```
+
+A session sees and closes only what it asked. In a terminal outside a session you see and close all,
+and each asker is told. No reminder follows, and a late reply still arrives.
+
+For programs, `asks --json` prints an array of `id`, `sender`, `recipient`, `body`, `sent_at`,
+`reply_by` and `delivered_at` (null while not delivered). `close --json` takes many ids in one call
+and prints `{"closed": [ids], "already": [ids]}`. A refusal changes nothing, exits with a non-zero
+code and writes one line on stderr. One that reads `bus.db` itself (read-only) tells the state of a
+message with `needs_reply = 1` so:
+
+- **answered:** a message from a sender other than `mthop` has its id as `reply_to`
+- **open:** not answered, and `reply_by` is set
+- **closed:** not answered, and `reply_by` is null
+
+A question closed before it was delivered gets `needs_reply = 0`, so it is an ordinary message from
+then on, and closing it again is refused.
+
 ### Your mailbox
 
 Sessions can reach you as `@user`, with the same `mthop send`, `ask` and `reply`. From a terminal
@@ -193,9 +216,9 @@ mthop user ask api "is the build done?"
 mthop user send api -                  # the text from stdin
 ```
 
-A session's question stays in `--unanswered` until you reply or the session is forgotten. Your own
-question that gets no reply in 15 minutes (`--within`) shows up as a notice in your inbox. Nothing
-notifies you: look at the inbox.
+A session's question stays in `--unanswered` until you reply, it is closed or the session is
+forgotten. Your own question that gets no reply in 15 minutes (`--within`) shows up as a notice in
+your inbox. Nothing notifies you: look at the inbox.
 
 For programs, `--json` makes `send`, `ask` and `reply` print `{"id": <number>}` (not with `all`), and
 `inbox` print an array of `id`, `sender`, `body`, `sent_at`, `needs_reply`, `reply_by` and `reply_to`.
