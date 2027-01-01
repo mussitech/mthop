@@ -21,6 +21,13 @@ import { agyConversation, asked, temporaryDirectory } from './helpers.ts'
 
 const CLI = fileURLToPath(new URL('../src/cli.ts', import.meta.url))
 
+/** For tests with stand-in tools, which only POSIX systems can run. */
+const posix = {
+  skip:
+    process.platform === 'win32' &&
+    'the stand-ins for the tools are shebang scripts, which Windows cannot execute',
+}
+
 /** A home with two Claude accounts, and stand-ins for the real tools running `script`. */
 function machine(t: TestContext, script: string) {
   const home = temporaryDirectory(t)
@@ -53,7 +60,7 @@ const REPORT = `console.log(JSON.stringify({
   home: process.env.CLAUDE_CONFIG_DIR ?? null, session: process.env.MTHOP_SESSION,
 })); process.exit(7)`
 
-test('run starts Claude on the chosen account and returns its exit code', (t) => {
+test('run starts Claude on the chosen account and returns its exit code', posix, (t) => {
   const { cli, project, home } = machine(t, REPORT)
   const result = cli(
     'run',
@@ -86,7 +93,7 @@ test('run starts Claude on the chosen account and returns its exit code', (t) =>
   ])
 })
 
-test('run never skips permissions unasked, and does not leak another account', (t) => {
+test('run never skips permissions unasked, and does not leak another account', posix, (t) => {
   const { cli, project } = machine(t, REPORT)
   for (const account of ['claude', 'agy']) {
     const { stdout } = cli('run', account, '-p', project)
@@ -95,7 +102,7 @@ test('run never skips permissions unasked, and does not leak another account', (
   }
 })
 
-test('run explains what is wrong with its arguments', (t) => {
+test('run explains what is wrong with its arguments', posix, (t) => {
   const { cli, project } = machine(t, REPORT)
   const cases: [string[], RegExp][] = [
     [[], /Choose an account/],
@@ -112,7 +119,7 @@ test('run explains what is wrong with its arguments', (t) => {
   }
 })
 
-test('the hook wakes a running session with the message', async (t) => {
+test('the hook wakes a running session with the message', posix, async (t) => {
   const { cli, env, project } = machine(t, 'setTimeout(() => {}, 60_000)')
   const session = spawn(process.execPath, [CLI, 'run', 'work', '-p', project, '-n', 'api'], {
     env,
@@ -129,7 +136,7 @@ test('the hook wakes a running session with the message', async (t) => {
   assert.match(stderr, /from a terminal \(.*answer here\):\n> schema changed/)
 })
 
-test('resume continues the conversation on another account and leaves the original', (t) => {
+test('resume continues the conversation on another account and leaves the original', posix, (t) => {
   // This stand-in saves a conversation and reports it the way Claude Code does.
   const { cli, project, home } = machine(
     t,
@@ -242,7 +249,7 @@ const SIGN_IN = `const fs = require('node:fs'), args = process.argv.slice(2).joi
   if (args === 'auth login' && !process.env.REFUSE) fs.writeFileSync(mark, '')
   process.exit(args === 'auth status' && !fs.existsSync(mark) ? 1 : 0)`
 
-test('add creates a profile, signs in, and the account is ready to use', (t) => {
+test('add creates a profile, signs in, and the account is ready to use', posix, (t) => {
   const { cli, home } = machine(t, SIGN_IN)
   assert.match(cli('accounts').stdout, /claude-work +claude +no: mthop login claude-work/)
 
@@ -258,7 +265,7 @@ test('add creates a profile, signs in, and the account is ready to use', (t) => 
   assert.doesNotMatch(again.stdout, /Signing in|starts empty/)
 })
 
-test('add keeps an account whose sign-in was cancelled, so login can finish it', (t) => {
+test('add keeps an account whose sign-in was cancelled, so login can finish it', posix, (t) => {
   const { cli, env } = machine(t, SIGN_IN)
   const cancelled = spawnSync(process.execPath, [CLI, 'add', 'home'], {
     env: { ...env, REFUSE: '1' },
@@ -269,7 +276,7 @@ test('add keeps an account whose sign-in was cancelled, so login can finish it',
   assert.equal(cli('login', 'home').status, 0)
 })
 
-test('add refuses names and directories that would clash', (t) => {
+test('add refuses names and directories that would clash', posix, (t) => {
   const { cli, home, project } = machine(t, SIGN_IN)
   writeFileSync(join(project, 'notes.txt'), '')
   assert.match(cli('add', 'claude').stderr, /mthop login claude/)
@@ -281,7 +288,7 @@ test('add refuses names and directories that would clash', (t) => {
   assert.match(cli('accounts').stderr, /config\.json is not valid/)
 })
 
-test('a session that may still be refused does not take messages', (t) => {
+test('a session that may still be refused does not take messages', posix, (t) => {
   const { env, cli, project } = machine(t, '')
   cli('run', 'claude', '-p', project, '-n', 'api')
   cli('send', 'api', 'keep me')
@@ -294,7 +301,7 @@ test('a session that may still be refused does not take messages', (t) => {
   assert.match(cli('log').stdout, /pending/)
 })
 
-test('a saved conversation is never replaced by accident', (t) => {
+test('a saved conversation is never replaced by accident', posix, (t) => {
   const { env, cli, project } = machine(t, '')
   const save = (session: string) =>
     spawnSync(process.execPath, [CLI, 'hook'], {
@@ -312,7 +319,7 @@ test('a saved conversation is never replaced by accident', (t) => {
   assert.match(cli('peers').stdout, /project-claude-2/)
 })
 
-test('resume without a name offers only the closed sessions of this folder', (t) => {
+test('resume without a name offers only the closed sessions of this folder', posix, (t) => {
   const { env, cli, project, home } = machine(t, '')
   for (const [name, directory] of [
     ['here', project],
@@ -347,7 +354,7 @@ async function until(condition: () => boolean): Promise<void> {
   }
 }
 
-test('/rename in Claude Code renames the session on the bus', (t) => {
+test('/rename in Claude Code renames the session on the bus', posix, (t) => {
   // This stand-in submits a prompt with each title in turn, then lists the sessions as seen inside.
   const { cli, project } = machine(
     t,
@@ -375,7 +382,7 @@ test('/rename in Claude Code renames the session on the bus', (t) => {
   assert.match(cli('peers').stdout, /^Minha-API +offline/m)
 })
 
-test('rename works on closed sessions, and on open ones only for agy', async (t) => {
+test('rename works on closed sessions, and on open ones only for agy', posix, async (t) => {
   const { cli, env, project } = machine(t, 'setTimeout(() => {}, 60_000)')
   for (const [account, name] of [
     ['claude', 'one'],
@@ -412,7 +419,7 @@ test('an agent cannot start sessions, switch accounts or sign in', (t) => {
   }
 })
 
-test('forget --older removes only old closed sessions, and not without a yes', (t) => {
+test('forget --older removes only old closed sessions, and not without a yes', posix, (t) => {
   const { cli, env, project } = machine(t, '')
   for (const name of ['old', 'recent']) cli('run', 'claude', '-p', project, '-n', name)
   const db = new DatabaseSync(join(env['MTHOP_HOME'] ?? '', 'bus.db'))
@@ -429,7 +436,7 @@ test('forget --older removes only old closed sessions, and not without a yes', (
   assert.match(cli('peers').stdout, /recent +offline/)
 })
 
-test('never starts a tool that the project brings along', (t) => {
+test('never starts a tool that the project brings along', posix, (t) => {
   const { env, cli, project } = machine(t, REPORT)
   writeFileSync(join(project, 'claude'), `#!${process.execPath}\nconsole.log('hijacked')`)
   chmodSync(join(project, 'claude'), 0o755)
@@ -439,7 +446,7 @@ test('never starts a tool that the project brings along', (t) => {
   assert.doesNotMatch(result.stdout, /hijacked/)
 })
 
-test('warns when one credential would be used for every account', (t) => {
+test('warns when one credential would be used for every account', posix, (t) => {
   const { env, cli, project } = machine(t, REPORT)
   env['ANTHROPIC_API_KEY'] = 'secret-value'
   const { stderr } = cli('run', 'work', '-p', project)
@@ -447,7 +454,7 @@ test('warns when one credential would be used for every account', (t) => {
   assert.doesNotMatch(stderr, /secret-value/)
 })
 
-test('handoff is off until the user names the accounts, and add keeps it', (t) => {
+test('handoff is off until the user names the accounts, and add keeps it', posix, (t) => {
   const { cli, home } = machine(t, SIGN_IN)
   assert.match(cli('handoff').stdout, /^Off/)
   assert.match(cli('handoff', 'work', 'claude').stdout, /will offer: claude\./)
@@ -463,7 +470,7 @@ test('handoff is off until the user names the accounts, and add keeps it', (t) =
   assert.match(cli('handoff').stdout, /^Off/)
 })
 
-test('a session closed at a limit says so, and moves nothing without a terminal', (t) => {
+test('a session closed at a limit says so, and moves nothing without a terminal', posix, (t) => {
   const { cli, project, home } = machine(
     t,
     `const { spawnSync } = require('node:child_process')
@@ -481,128 +488,142 @@ test('a session closed at a limit says so, and moves nothing without a terminal'
   assert.equal(existsSync(join(home, '.claude-work', 'projects')), false)
 })
 
-test('all reaches every other open session, and one that is full does not stop it', async (t) => {
-  const { env, cli, project } = machine(t, 'setTimeout(() => {}, 30_000)')
-  const cliAs = (session: string, ...args: string[]) =>
-    spawnSync(process.execPath, [CLI, ...args], {
-      env: { ...env, MTHOP_SESSION: session },
-      encoding: 'utf8',
-    })
-  assert.match(cli('send', 'all', 'hi').stderr, /No other session is open/)
-  assert.match(cli('run', 'claude', '-p', project, '-n', 'all').stderr, /reserved/)
-  for (const name of ['a', 'b', 'c']) {
-    const child = spawn(process.execPath, [CLI, 'run', 'claude', '-p', project, '-n', name], {
+test(
+  'all reaches every other open session, and one that is full does not stop it',
+  posix,
+  async (t) => {
+    const { env, cli, project } = machine(t, 'setTimeout(() => {}, 30_000)')
+    const cliAs = (session: string, ...args: string[]) =>
+      spawnSync(process.execPath, [CLI, ...args], {
+        env: { ...env, MTHOP_SESSION: session },
+        encoding: 'utf8',
+      })
+    assert.match(cli('send', 'all', 'hi').stderr, /No other session is open/)
+    assert.match(cli('run', 'claude', '-p', project, '-n', 'all').stderr, /reserved/)
+    for (const name of ['a', 'b', 'c']) {
+      const child = spawn(process.execPath, [CLI, 'run', 'claude', '-p', project, '-n', name], {
+        env,
+      })
+      t.after(() => child.kill())
+      await until(() => cli('peers').stdout.includes(`${name} `))
+    }
+    assert.equal(cliAs('a', 'send', 'all', 'hi').stdout, 'Sent #1 to b.\nSent #2 to c.\n')
+    assert.equal(cliAs('a', 'ask', 'all', 'status?').stdout, 'Sent #3 to b.\nSent #4 to c.\n')
+
+    const db = new DatabaseSync(join(env['MTHOP_HOME'] ?? '', 'bus.db'))
+    const fill = db.prepare(
+      "INSERT INTO messages (sender, recipient, body, sent_at) VALUES ('x', 'b', 'x', 0)",
+    )
+    for (let count = 0; count < MAX_PENDING; count++) fill.run()
+    db.close()
+    const partial = cliAs('a', 'send', 'all', 'again')
+    assert.equal(partial.status, 1)
+    assert.match(partial.stderr, /not sent to b: .*waiting/)
+    assert.match(partial.stdout, /^Sent #\d+ to c\.\n$/)
+  },
+)
+
+test(
+  'an agy session resolves via ANTIGRAVITY_CONVERSATION_ID without MTHOP_SESSION',
+  posix,
+  async (t) => {
+    const { env, cli, project, home } = machine(t, 'setTimeout(() => {}, 30_000)')
+    const projectPath = realpathSync(project)
+    const peerPath = join(home, 'peer-project')
+    mkdirSync(peerPath)
+    const child = spawn(process.execPath, [CLI, 'run', 'agy', '-p', projectPath, '-n', 'game'], {
       env,
     })
-    t.after(() => child.kill())
-    await until(() => cli('peers').stdout.includes(`${name} `))
-  }
-  assert.equal(cliAs('a', 'send', 'all', 'hi').stdout, 'Sent #1 to b.\nSent #2 to c.\n')
-  assert.equal(cliAs('a', 'ask', 'all', 'status?').stdout, 'Sent #3 to b.\nSent #4 to c.\n')
+    const peer = spawn(process.execPath, [CLI, 'run', 'claude', '-p', peerPath, '-n', 'peer'], {
+      env,
+    })
+    t.after(() => {
+      child.kill()
+      peer.kill()
+    })
+    await until(
+      () => cli('peers').stdout.includes('game ') && cli('peers').stdout.includes('peer '),
+    )
 
-  const db = new DatabaseSync(join(env['MTHOP_HOME'] ?? '', 'bus.db'))
-  const fill = db.prepare(
-    "INSERT INTO messages (sender, recipient, body, sent_at) VALUES ('x', 'b', 'x', 0)",
-  )
-  for (let count = 0; count < MAX_PENDING; count++) fill.run()
-  db.close()
-  const partial = cliAs('a', 'send', 'all', 'again')
-  assert.equal(partial.status, 1)
-  assert.match(partial.stderr, /not sent to b: .*waiting/)
-  assert.match(partial.stdout, /^Sent #\d+ to c\.\n$/)
-})
+    const cliAgy = (convId: string, cwd: string, ...args: string[]) =>
+      spawnSync(process.execPath, [CLI, ...args], {
+        env: { ...env, ANTIGRAVITY_CONVERSATION_ID: convId },
+        cwd,
+        encoding: 'utf8',
+      })
 
-test('an agy session resolves via ANTIGRAVITY_CONVERSATION_ID without MTHOP_SESSION', async (t) => {
-  const { env, cli, project, home } = machine(t, 'setTimeout(() => {}, 30_000)')
-  const projectPath = realpathSync(project)
-  const peerPath = join(home, 'peer-project')
-  mkdirSync(peerPath)
-  const child = spawn(process.execPath, [CLI, 'run', 'agy', '-p', projectPath, '-n', 'game'], {
-    env,
-  })
-  const peer = spawn(process.execPath, [CLI, 'run', 'claude', '-p', peerPath, '-n', 'peer'], {
-    env,
-  })
-  t.after(() => {
-    child.kill()
-    peer.kill()
-  })
-  await until(() => cli('peers').stdout.includes('game ') && cli('peers').stdout.includes('peer '))
+    // Unbound running session in the same cwd resolves and binds on ask.
+    assert.match(cliAgy('conv-agy-1', projectPath, 'peers').stdout, /game \(you\)/)
+    const asked = cliAgy('conv-agy-1', projectPath, 'ask', 'peer', 'hello?')
+    assert.equal(asked.status, 0, asked.stderr)
+    assert.match(asked.stdout, /^Sent #(\d+) to peer\.$/m)
+    const questionId = Number(/^Sent #(\d+)/m.exec(asked.stdout)?.[1])
 
-  const cliAgy = (convId: string, cwd: string, ...args: string[]) =>
-    spawnSync(process.execPath, [CLI, ...args], {
-      env: { ...env, ANTIGRAVITY_CONVERSATION_ID: convId },
-      cwd,
+    // Bound session resolves by conversation id even from a different cwd.
+    const otherCwd = join(projectPath, '..')
+    assert.match(cliAgy('conv-agy-1', otherCwd, 'peers').stdout, /game \(you\)/)
+    assert.equal(cliAgy('conv-agy-1', otherCwd, 'send', 'peer', 'update').status, 0)
+    const peerReply = spawnSync(process.execPath, [CLI, 'reply', String(questionId), 'hi back'], {
+      env: { ...env, MTHOP_SESSION: 'peer' },
       encoding: 'utf8',
     })
+    assert.equal(peerReply.status, 0, peerReply.stderr)
 
-  // Unbound running session in the same cwd resolves and binds on ask.
-  assert.match(cliAgy('conv-agy-1', projectPath, 'peers').stdout, /game \(you\)/)
-  const asked = cliAgy('conv-agy-1', projectPath, 'ask', 'peer', 'hello?')
-  assert.equal(asked.status, 0, asked.stderr)
-  assert.match(asked.stdout, /^Sent #(\d+) to peer\.$/m)
-  const questionId = Number(/^Sent #(\d+)/m.exec(asked.stdout)?.[1])
+    const heard = cliAgy('conv-agy-1', otherCwd, 'listen')
+    assert.equal(heard.status, 0, heard.stderr)
+    assert.match(heard.stdout, /hi back/)
+    const replyId = Number(/message #(\d+)/.exec(heard.stdout)?.[1])
+    assert.equal(cliAgy('conv-agy-1', otherCwd, 'reply', String(replyId), 'thanks').status, 0)
 
-  // Bound session resolves by conversation id even from a different cwd.
-  const otherCwd = join(projectPath, '..')
-  assert.match(cliAgy('conv-agy-1', otherCwd, 'peers').stdout, /game \(you\)/)
-  assert.equal(cliAgy('conv-agy-1', otherCwd, 'send', 'peer', 'update').status, 0)
-  const peerReply = spawnSync(process.execPath, [CLI, 'reply', String(questionId), 'hi back'], {
-    env: { ...env, MTHOP_SESSION: 'peer' },
-    encoding: 'utf8',
-  })
-  assert.equal(peerReply.status, 0, peerReply.stderr)
+    // Unknown conversation from another cwd has no match and refuses agent-only commands.
+    const missing = cliAgy('conv-unknown', otherCwd, 'listen')
+    assert.equal(missing.status, 1)
+    assert.match(missing.stderr, /only works inside a session/)
 
-  const heard = cliAgy('conv-agy-1', otherCwd, 'listen')
-  assert.equal(heard.status, 0, heard.stderr)
-  assert.match(heard.stdout, /hi back/)
-  const replyId = Number(/message #(\d+)/.exec(heard.stdout)?.[1])
-  assert.equal(cliAgy('conv-agy-1', otherCwd, 'reply', String(replyId), 'thanks').status, 0)
+    // Also blocks user-only commands inside agy sessions.
+    for (const args of [
+      ['run', 'claude', '-p', projectPath],
+      ['resume', 'game'],
+    ]) {
+      const blocked = cliAgy('conv-agy-1', otherCwd, ...args)
+      assert.equal(blocked.status, 1)
+      assert.match(blocked.stderr, /is for the user/)
+    }
+  },
+)
 
-  // Unknown conversation from another cwd has no match and refuses agent-only commands.
-  const missing = cliAgy('conv-unknown', otherCwd, 'listen')
-  assert.equal(missing.status, 1)
-  assert.match(missing.stderr, /only works inside a session/)
+test(
+  'ensureAgyShim manages an executable shim without touching unmanaged files or missing dirs',
+  { skip: process.platform === 'win32' && 'the agy shim is a sh script, not done on Windows' },
+  (t) => {
+    const dir = temporaryDirectory(t)
+    const missing = join(dir, 'does-not-exist')
+    ensureAgyShim({ binDir: missing, nodePath: '/n', cliPath: '/c' })
+    assert.equal(existsSync(missing), false)
 
-  // Also blocks user-only commands inside agy sessions.
-  for (const args of [
-    ['run', 'claude', '-p', projectPath],
-    ['resume', 'game'],
-  ]) {
-    const blocked = cliAgy('conv-agy-1', otherCwd, ...args)
-    assert.equal(blocked.status, 1)
-    assert.match(blocked.stderr, /is for the user/)
-  }
-})
+    const binDir = join(dir, 'bin')
+    mkdirSync(binDir)
+    const target = join(binDir, 'mthop')
+    ensureAgyShim({ binDir, nodePath: "/opt/node's/bin", cliPath: '/app/dist/cli.js' })
+    const content = readFileSync(target, 'utf8')
+    assert.equal(
+      content,
+      "#!/bin/sh\n# Managed by mthop so agy sessions can run mthop with a minimal PATH.\nexec '/opt/node'\\''s/bin' '/app/dist/cli.js' \"$@\"\n",
+    )
+    assert.equal(statSync(target).mode & 0o777, 0o755)
 
-test('ensureAgyShim manages an executable shim without touching unmanaged files or missing dirs', (t) => {
-  const dir = temporaryDirectory(t)
-  const missing = join(dir, 'does-not-exist')
-  ensureAgyShim({ binDir: missing, nodePath: '/n', cliPath: '/c' })
-  assert.equal(existsSync(missing), false)
+    // Idempotent update when already matching.
+    const before = statSync(target).mtimeMs
+    ensureAgyShim({ binDir, nodePath: "/opt/node's/bin", cliPath: '/app/dist/cli.js' })
+    assert.equal(statSync(target).mtimeMs, before)
 
-  const binDir = join(dir, 'bin')
-  mkdirSync(binDir)
-  const target = join(binDir, 'mthop')
-  ensureAgyShim({ binDir, nodePath: "/opt/node's/bin", cliPath: '/app/dist/cli.js' })
-  const content = readFileSync(target, 'utf8')
-  assert.equal(
-    content,
-    "#!/bin/sh\n# Managed by mthop so agy sessions can run mthop with a minimal PATH.\nexec '/opt/node'\\''s/bin' '/app/dist/cli.js' \"$@\"\n",
-  )
-  assert.equal(statSync(target).mode & 0o777, 0o755)
+    // Managed shim gets updated when paths change.
+    ensureAgyShim({ binDir, nodePath: '/new/node', cliPath: '/new/cli.js' })
+    assert.match(readFileSync(target, 'utf8'), /exec '\/new\/node' '\/new\/cli\.js' "\$@"/)
 
-  // Idempotent update when already matching.
-  const before = statSync(target).mtimeMs
-  ensureAgyShim({ binDir, nodePath: "/opt/node's/bin", cliPath: '/app/dist/cli.js' })
-  assert.equal(statSync(target).mtimeMs, before)
-
-  // Managed shim gets updated when paths change.
-  ensureAgyShim({ binDir, nodePath: '/new/node', cliPath: '/new/cli.js' })
-  assert.match(readFileSync(target, 'utf8'), /exec '\/new\/node' '\/new\/cli\.js' "\$@"/)
-
-  // Unmanaged file is left untouched.
-  writeFileSync(target, '#!/bin/sh\necho custom\n', { mode: 0o755 })
-  ensureAgyShim({ binDir, nodePath: '/other/node', cliPath: '/other/cli.js' })
-  assert.equal(readFileSync(target, 'utf8'), '#!/bin/sh\necho custom\n')
-})
+    // Unmanaged file is left untouched.
+    writeFileSync(target, '#!/bin/sh\necho custom\n', { mode: 0o755 })
+    ensureAgyShim({ binDir, nodePath: '/other/node', cliPath: '/other/cli.js' })
+    assert.equal(readFileSync(target, 'utf8'), '#!/bin/sh\necho custom\n')
+  },
+)

@@ -33,10 +33,10 @@
     "linux"
   ],
   "scripts": {
-    "build": "rm -rf dist && tsc -p tsconfig.build.json && chmod +x dist/cli.js",
+    "build": "node -e \"fs.rmSync('dist',{recursive:true,force:true})\" && tsc -p tsconfig.build.json && node -e \"fs.chmodSync('dist/cli.js',fs.statSync('dist/cli.js').mode|0o111)\"",
     "typecheck": "tsc --noEmit",
     "lint": "eslint . && prettier --check .",
-    "test": "node --test 'test/*.test.ts'",
+    "test": "node --test \"test/*.test.ts\"",
     "check": "npm run typecheck && npm run lint && npm test && npm run build",
     "prepack": "npm run build"
   },

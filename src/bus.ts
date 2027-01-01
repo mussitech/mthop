@@ -1,7 +1,8 @@
-import { chmodSync, closeSync, existsSync, mkdirSync, openSync, readdirSync } from 'node:fs'
+import { closeSync, existsSync, mkdirSync, openSync, readdirSync } from 'node:fs'
 import { join } from 'node:path'
 import { DatabaseSync, type SQLOutputValue } from 'node:sqlite'
 import { UserError } from './errors.ts'
+import { makePrivate } from './private.ts'
 import { isAlive, restartedSince } from './process.ts'
 import { oneLine, visible } from './text.ts'
 
@@ -218,10 +219,10 @@ export class Bus {
       throw new UserError(`${oneLine(directory)} belongs to something else. Change MTHOP_HOME.`)
     }
     mkdirSync(directory, { recursive: true, mode: 0o700 })
-    chmodSync(directory, 0o700)
+    makePrivate(directory, 'directory')
     // SQLite gives its side files the mode of the main one.
     closeSync(openSync(file, 'a', 0o600))
-    chmodSync(file, 0o600)
+    makePrivate(file, 'file')
     this.#db = new DatabaseSync(file, { timeout: BUSY_TIMEOUT_MS })
     useWriteAheadLog(this.#db)
     this.#transaction(() => {

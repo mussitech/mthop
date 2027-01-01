@@ -1,17 +1,67 @@
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
+import assert from 'node:assert/strict'
+import { mkdirSync, mkdtempSync, rmSync, statSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { spawnSync } from 'node:child_process'
+import { execFileSync, spawnSync } from 'node:child_process'
 import type { PassThrough } from 'node:stream'
-import type { TestContext } from 'node:test'
+import { after, type TestContext } from 'node:test'
 import { Bus, type Session } from '../src/bus.ts'
+
+/** Windows does not delete open files, and a test closes its bus after its other cleanups. */
+const leftovers: string[] = []
+if (process.platform === 'win32') {
+  after(() => {
+    for (const directory of leftovers) remove(directory)
+  })
+}
+
+function remove(directory: string): void {
+  rmSync(directory, { recursive: true, force: true, maxRetries: 10 })
+}
 
 export function temporaryDirectory(t: TestContext): string {
   const directory = mkdtempSync(join(tmpdir(), 'mthop-'))
-  t.after(() => {
-    rmSync(directory, { recursive: true, force: true })
-  })
+  if (process.platform === 'win32') leftovers.push(directory)
+  else {
+    t.after(() => {
+      remove(directory)
+    })
+  }
   return directory
+}
+
+/** Reads the access list without mthop's own code: my SID, the owner, then who is allowed in. */
+const READ_ACCESS = `
+$path = $env:MTHOP_TEST_PATH
+$kind = if ([System.IO.Directory]::Exists($path)) { [System.IO.Directory] } else { [System.IO.File] }
+$acl = $kind::GetAccessControl($path)
+$sid = [System.Security.Principal.SecurityIdentifier]
+[System.Security.Principal.WindowsIdentity]::GetCurrent().User.Value
+$acl.GetOwner($sid).Value
+$acl.GetAccessRules($true, $true, $sid) | Where-Object { $_.AccessControlType -eq 'Allow' } | ForEach-Object { $_.IdentityReference.Value }
+`
+
+/** Only the owner can get in, apart from SYSTEM and Administrators on Windows. */
+export function assertPrivate(path: string): void {
+  if (process.platform !== 'win32') {
+    const stats = statSync(path)
+    assert.equal(stats.mode & 0o777, stats.isDirectory() ? 0o700 : 0o600, path)
+    return
+  }
+  const env: NodeJS.ProcessEnv = { ...process.env, MTHOP_TEST_PATH: path }
+  // Inherited from PowerShell 7, it keeps Windows PowerShell from loading its own modules.
+  delete env['PSModulePath']
+  const encoded = Buffer.from(READ_ACCESS, 'utf16le').toString('base64')
+  const args = ['-NoProfile', '-NonInteractive', '-EncodedCommand', encoded]
+  const output = execFileSync('powershell.exe', args, { env, encoding: 'utf8' })
+  const [me = '', owner = '', ...allowed] = output.trim().split(/\r?\n/)
+  const trusted = [me, 'S-1-5-18', 'S-1-5-32-544']
+  assert.ok(allowed.includes(me), `${path}: no access for its user`)
+  assert.deepEqual(
+    [owner, ...allowed].filter((sid) => !trusted.includes(sid)),
+    [],
+    path,
+  )
 }
 
 let second = 0

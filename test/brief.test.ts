@@ -18,6 +18,13 @@ import { introduction } from '../src/prompts.ts'
 import { agyArgs } from '../src/tools/agy.ts'
 import { agyConversation, asked, madeAt, session, step, temporaryDirectory } from './helpers.ts'
 
+/** For tests with stand-in tools, which only POSIX systems can run. */
+const posix = {
+  skip:
+    process.platform === 'win32' &&
+    'the stand-ins for the tools are shebang scripts, which Windows cannot execute',
+}
+
 function said(type: 'user' | 'assistant', content: unknown, more: object = {}): object {
   return { type, message: { content }, ...more }
 }
@@ -146,7 +153,7 @@ function reportOf(json: string) {
   return { args: parsed.args.map(String), file, home, brief }
 }
 
-test('a move from agy starts Claude only on yes, and says how to go back', async (t) => {
+test('a move from agy starts Claude only on yes, and says how to go back', posix, async (t) => {
   const home = temporaryDirectory(t)
   const brain = join(home, 'brain')
   const saved = agyConversation(brain, 'old-id', [asked(0, 'the request')])
@@ -212,7 +219,7 @@ test('a move from agy starts Claude only on yes, and says how to go back', async
   assert.equal(readFileSync(saved, 'utf8'), before)
 })
 
-test('a move to agy changes nothing on no, and on yes says how to go back', async (t) => {
+test('a move to agy changes nothing on no, and on yes says how to go back', posix, async (t) => {
   const home = temporaryDirectory(t)
   const claude = join(home, '.claude-a')
   const saved = join(claude, 'projects', 'slug', 'old-id.jsonl')

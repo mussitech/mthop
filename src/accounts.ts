@@ -16,22 +16,44 @@ export function isClaudeHome(directory: string): boolean {
   return existsSync(join(directory, '.claude.json'))
 }
 
-/**
- * Where a tool is installed. Relative PATH entries are skipped: they would be looked up in
- * the project, which could then bring its own "claude".
- */
-export function findTool(tool: Account['tool'], path: string): string | undefined {
-  return path
-    .split(delimiter)
-    .filter((directory) => isAbsolute(directory))
-    .map((directory) => join(directory, tool))
-    .find((file) => existsSync(file))
+/** Only cmd.exe runs these, and it reads their arguments as commands. */
+const SCRIPTS = ['.cmd', '.bat']
+
+/** The endings of programs that start by themselves, in the order of PATHEXT. */
+function programEndings(): string[] {
+  if (process.platform !== 'win32') return ['']
+  const listed = (process.env['PATHEXT'] ?? '').toLowerCase().split(';')
+  const programs = listed.filter((ending) => ending === '.exe' || ending === '.com')
+  return programs.length > 0 ? programs : ['.exe']
 }
 
-/** The same, for a tool that has to be there. */
+/**
+ * Where a tool is installed. Relative PATH entries are skipped: they would be looked up in
+ * the project, which could then bring its own "claude". On Windows a program wins over a script
+ * anywhere in PATH, and a script is returned only for `requireTool` to say why it cannot run.
+ */
+export function findTool(tool: Account['tool'], path: string): string | undefined {
+  const windows = process.platform === 'win32'
+  const directories = path
+    .split(delimiter)
+    .map((directory) => (windows ? directory.replace(/^"(.*)"$/, '$1') : directory))
+    .filter((directory) => isAbsolute(directory))
+  const find = (endings: string[]) =>
+    directories
+      .flatMap((directory) => endings.map((ending) => join(directory, `${tool}${ending}`)))
+      .find((file) => existsSync(file))
+  return find(programEndings()) ?? (windows ? find(SCRIPTS) : undefined)
+}
+
+/** The same, for a tool that has to be there and that can be started. */
 export function requireTool(tool: Account['tool']): string {
   const file = findTool(tool, process.env['PATH'] ?? '')
   if (!file) throw new UserError(`${tool} is not installed, or not in your PATH.`)
+  if (process.platform === 'win32' && SCRIPTS.some((end) => file.toLowerCase().endsWith(end))) {
+    throw new UserError(
+      `${oneLine(file)} is a script that only cmd.exe runs, which could take parts of a prompt for commands. Install ${tool} as a program (${tool}.exe).`,
+    )
+  }
   return file
 }
 

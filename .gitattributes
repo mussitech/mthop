@@ -1,0 +1,2 @@
+# Prettier checks line endings, so a checkout on Windows keeps them as committed.
+* text=auto eol=lf

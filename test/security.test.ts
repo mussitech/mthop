@@ -8,7 +8,7 @@ import { Bus, MAX_MESSAGES_PER_MINUTE, MAX_PENDING, MAX_PER_DELIVERY } from '../
 import { render } from '../src/prompts.ts'
 import { identifyAgy } from '../src/terminal.ts'
 import { oneLine, visible, shellWord } from '../src/text.ts'
-import { busWithTwoSessions, session, temporaryDirectory } from './helpers.ts'
+import { assertPrivate, busWithTwoSessions, session, temporaryDirectory } from './helpers.ts'
 
 test('refuses senders that are not on the bus, including its own name', (t) => {
   const bus = busWithTwoSessions(t)
@@ -99,7 +99,7 @@ test('keeps its files private and leaves the directories of others alone', (t) =
   })
   bus.register(session({ name: 'a' }))
   for (const file of ['bus.db', 'bus.db-wal', 'bus.db-shm']) {
-    assert.equal(statSync(join(own, file)).mode & 0o777, 0o600, file)
+    assertPrivate(join(own, file))
   }
   const other = join(root, 'other')
   mkdirSync(other)

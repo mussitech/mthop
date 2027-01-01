@@ -24,3 +24,20 @@ jobs:
           cache: npm
       - run: npm ci
       - run: npm run check
+  windows:
+    runs-on: windows-latest
+    # Guards against a hang, not a speed target: Windows starts processes more slowly.
+    timeout-minutes: 15
+    strategy:
+      matrix:
+        node: [24, 26]
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: ${{ matrix.node }}
+          cache: npm
+      # package.json does not declare win32 yet, so npm would refuse to install here.
+      - run: npm pkg delete os
+      - run: npm ci
+      - run: npm run check
