@@ -202,8 +202,8 @@ test('a move from agy needs a terminal, and says what to type in one', (t) => {
 test('the error without a terminal repeats no prompt or argument, in both directions', (t) => {
   const stand = machine(t, '')
   const { cli } = stand
-  closedSession(stand, { name: 'api', account: 'agy' })
-  closedSession(stand, { name: 'web', account: 'claude' })
+  closedSession(stand, { name: 'api', account: 'agy', conversation: 'id' })
+  closedSession(stand, { name: 'web', account: 'claude', conversation: 'id' })
   for (const [name, on, account] of [
     ['api', 'work', 'claude-work'],
     ['web', 'agy', 'agy'],

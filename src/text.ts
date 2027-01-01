@@ -16,7 +16,7 @@ const UNPRINTABLE = new RegExp(`[\\n\\t\\u2028\\u2029]|${HIDDEN.source}`, 'gu')
 
 /**
  * JSON that is safe to show in a terminal and parses to the same value. What `visible` removes or
- * converts, and JSON.stringify leaves as it is, becomes `\\uXXXX`, one for each UTF-16 unit.
+ * converts, and JSON.stringify leaves as it is, becomes `\uXXXX`, one for each UTF-16 unit.
  */
 export function safeJson(value: unknown): string {
   return JSON.stringify(value).replace(UNPRINTABLE, (character) =>
