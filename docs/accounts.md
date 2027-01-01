@@ -76,7 +76,10 @@ mthop puts the copy in the other profile before that question, so it stays there
   see below.
 - A name holds one conversation. When you `mthop run` a name that has one, it asks whether to continue it
   or to start a new one. A conversation keeps its agent: to change the agent, start a new one. `--new` starts a new one without asking.
-  The older conversation is then only in the tool's own history.
+  The older conversation is then only in the tool's own history. It stays under the name when Claude
+  Code closes before it reports a conversation or sends a message, unless the session was renamed
+  meanwhile. Claude Code reports one as soon as it has opened, also when nothing was said. With its
+  hooks turned off it reports none, so the new conversation is then only in its own history.
 
 ## Between Claude Code and agy
 
@@ -110,8 +113,14 @@ being named. The question shows the conversation and the start of your last mess
   that mthop does not know, such as a recording in your message, nothing is started.
 - A conversation that itself started from a brief carries only what was said in it, not the brief.
 - The brief is in a folder of its own under `~/.mthop/briefs`, readable only by you, while the new
-  session is open. The tool is started with `--add-dir` for that folder alone, so that it may read it.
-  mthop removes it when the session closes, and one left by a killed mthop at the next move.
+  session is open. agy is started with `--add-dir` for that folder alone, so that it may read it.
+  Claude Code is not: unless you pass `--dangerous`, mthop gives it no permission to read the brief.
+  If you refuse, it is told to say so and stop. mthop removes the folder when the session closes, and
+  one left by a killed mthop at the next move.
+- When Claude Code closes before it reports a conversation or sends a message, the name keeps the old
+  one, unless the session was renamed meanwhile. It reports one as soon as it has opened, also when
+  nothing was said. With its hooks turned off it reports none, so the new conversation is then only
+  in its own history.
 - An agent (`-a`) does not carry over. `--dangerous`, a prompt and arguments after `--` work as in any
   resume.
 - The old conversation is not changed. The name now holds the new one, so mthop prints the command

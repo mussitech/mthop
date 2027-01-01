@@ -54,7 +54,9 @@ message body cannot imitate a header.
   work content can reach a personal account. Messages are stored unencrypted. Do not send secrets.
 - **Moving between Claude Code and agy sends a brief of the chat to the other provider**, only after
   your yes in a terminal. It has what you and the agent wrote, unfiltered, secrets included. It is
-  kept in `~/.mthop/briefs`, readable only by you, while the new session is open.
+  kept in `~/.mthop/briefs`, readable only by you, while the new session is open; after a killed
+  mthop, until the next move. Unless you pass `--dangerous`, mthop gives Claude Code no permission to
+  read it: if you refuse, it is told to say so and stop.
 - **Prompts are visible in the process list** to other users of the machine, and so is a message typed
   as an argument. Pass `-` as the text to read it from stdin.
 - **Exported credentials win over the profile.** With `ANTHROPIC_API_KEY` or a similar variable set,

@@ -103,6 +103,8 @@ export interface Ended {
   exitCode: number
   /** The launcher was told to stop, for example because the terminal closed. */
   killed: boolean
+  /** Claude Code closed before it reported a conversation, so the name holds its earlier one. */
+  keptEarlier?: boolean
 }
 
 /** Starts a new conversation in this terminal and resolves when it closes. */
@@ -244,8 +246,9 @@ export async function resumeFromBrief(
   ]
 
   const prompt = briefPrompt(file, options.prompt)
-  // Claude Code takes every word after a separate `--add-dir` as one more folder.
-  const allow = account.tool === 'claude' ? [`--add-dir=${folder}`] : ['--add-dir', folder]
+  // No `--add-dir` for Claude Code: since 2.1.326 it opens a dialog about that folder with "No, exit"
+  // selected. Without it, its own permission mode decides the read, and may ask once.
+  const allow = account.tool === 'agy' ? ['--add-dir', folder] : []
   const extraArgs = [...allow, ...options.extraArgs]
   const next = { ...session, cwd, account: account.name, pid: process.pid }
   const fresh = { ...next, agent: null, conversation: null, transcript: null, limit: null }
@@ -265,6 +268,8 @@ export async function resumeFromBrief(
   } finally {
     rmSync(folder, { recursive: true, force: true })
   }
+
+  if (ended.keptEarlier) return ended
 
   const { conversation } = bus.session(ended.name)
   const aside = toName(`${ended.name.slice(0, 56)}-${account.tool}`)
@@ -430,6 +435,10 @@ async function launch(
     conversation: session.conversation ?? undefined,
   })
   warnAboutSharedCredentials(account)
+  // Starting over in Claude Code, the earlier conversation goes only once a new one is reported. agy
+  // reports one only if its agent runs `mthop listen`, so no report does not mean it had none.
+  const replaces =
+    account.tool === 'claude' && session.conversation === null && bus.hasConversation(session.name)
   const restore = bus.register(session)
   const forget =
     account.tool === 'agy'
@@ -441,7 +450,7 @@ async function launch(
           () => bus.running(session.name, session.pid)?.name ?? session.name,
         )
       : undefined
-  let result: Omit<Ended, 'name'>
+  let result: Pick<Ended, 'exitCode' | 'killed'>
   try {
     result = await runInTerminal(command, args, session.cwd, {
       ...accountEnvironment(account),
@@ -454,15 +463,22 @@ async function launch(
       ...(process.platform === 'win32' && { NoDefaultCurrentDirectoryInExePath: '1' }),
     })
   } catch (error) {
-    restore()
+    restore(false)
     forget?.(true)
     throw error
   }
   const name = bus.running(session.name, session.pid)?.name ?? session.name
-  bus.end(name, session.pid)
+  // Not restored either when the session was renamed: the name it started under is no longer its.
+  const keptEarlier = replaces && restore(true)
+  if (!keptEarlier) bus.end(name, session.pid)
   // After the record: a killed launcher may have no terminal left, and writing to one can block.
   forget?.(!result.killed)
-  return { name, ...result }
+  if (keptEarlier && !result.killed) {
+    process.stderr.write(
+      `mthop: Claude Code closed before it reported a conversation, so "${name}" keeps the earlier one.\n`,
+    )
+  }
+  return { name, keptEarlier, ...result }
 }
 
 function warnAboutSharedCredentials(account: Account): void {
@@ -478,7 +494,7 @@ function runInTerminal(
   args: string[],
   cwd: string,
   env: NodeJS.ProcessEnv,
-): Promise<Omit<Ended, 'name'>> {
+): Promise<Pick<Ended, 'exitCode' | 'killed'>> {
   const child = spawn(command, args, { cwd, env, stdio: 'inherit' })
   // Ctrl+C reaches the agent through the terminal; the launcher must outlive it.
   const ignore = () => undefined
