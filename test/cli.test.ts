@@ -793,6 +793,22 @@ test('forget --older removes only old closed sessions, and not without a yes', p
   assert.match(cli('peers').stdout, /recent +offline/)
 })
 
+test('forget --unused-since removes none when one was used at or after that time', (t) => {
+  const stand = machine(t, '')
+  const { cli, home } = stand
+  for (const name of ['idle', 'resumed']) closedSession(stand, { name })
+  const db = new DatabaseSync(join(home, 'bus', 'bus.db'))
+  db.exec("UPDATE sessions SET used_at = iif(name = 'idle', 1000, 2000)")
+  db.close()
+
+  const refused = cli('forget', '--unused-since', '2000', '--', 'idle', 'resumed')
+  assert.equal(refused.status, 1)
+  assert.match(refused.stderr, /"resumed" was used since/)
+  assert.match(cli('peers').stdout, /^idle +offline/m)
+  const removed = cli('forget', '--unused-since', '2001', '--', 'idle', 'resumed')
+  assert.match(removed.stdout, /Forgot idle\.\nForgot resumed\./)
+})
+
 test('never starts a tool that the project brings along', posix, (t) => {
   const { env, cli, project } = machine(t, REPORT)
   writeFileSync(join(project, 'claude'), `#!${process.execPath}\nconsole.log('hijacked')`)

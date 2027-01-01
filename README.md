@@ -102,6 +102,10 @@ stdout, and warnings on stderr. New fields may be added to either output; existi
 name and meaning. `pid` is the mthop launcher of the session: check that the process is still mthop
 before you send it a signal.
 
+To remove closed sessions you listed, note the time in epoch milliseconds just before you run
+`mthop peers --json`, then run `mthop forget --unused-since <that time> -- <names>`: if the
+`used_at` of any of them is at or after it, nothing is removed and the command fails.
+
 To reopen a session from a program, give `--session=<name>` and `--prompt=<text>`, each as one
 argument. The text of `--prompt` is taken literally, even when it looks like an option, and it cannot
 be combined with a prompt in words. The tool itself still interprets it: a leading `/` may be a
