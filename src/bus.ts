@@ -1,8 +1,8 @@
 import { chmodSync, closeSync, existsSync, mkdirSync, openSync, readdirSync } from 'node:fs'
 import { join } from 'node:path'
 import { DatabaseSync, type SQLOutputValue } from 'node:sqlite'
-import { isConfigDraft } from './config.ts'
 import { UserError } from './errors.ts'
+import { BUS_FILE, CONFIG_FILE, isOwnEntry } from './files.ts'
 import type { DataFolder } from './private.ts'
 import { isAlive, restartedSince } from './process.ts'
 import { oneLine, visible } from './text.ts'
@@ -252,12 +252,13 @@ export class Bus {
   constructor(dataFolder: DataFolder) {
     this.folder = dataFolder
     const folder = dataFolder.path
-    const file = join(folder, 'bus.db')
-    // List first, then look for our files: another process may be creating the bus right now, and
-    // whatever it had written by the time of the listing came after the file looked for.
-    // A config draft is ours too: another first run may not have renamed it yet.
-    const inUse = existsSync(folder) && !readdirSync(folder).every(isConfigDraft)
-    if (inUse && !existsSync(file) && !existsSync(join(folder, 'config.json'))) {
+    const file = join(folder, BUS_FILE)
+    // A folder with only what mthop writes is its own, also without the bus or the config: both may
+    // have been deleted by hand, and another first run may be creating them right now. Anything else
+    // there needs one of the two. List first, then look for them: whatever was in the listing
+    // because another process is making the bus came after the file looked for.
+    const inUse = existsSync(folder) && !readdirSync(folder).every(isOwnEntry)
+    if (inUse && !existsSync(file) && !existsSync(join(folder, CONFIG_FILE))) {
       throw new UserError(`${oneLine(folder)} belongs to something else. Change MTHOP_HOME.`)
     }
     mkdirSync(folder, { recursive: true, mode: 0o700 })
@@ -651,6 +652,14 @@ export class Bus {
       replyTo,
     )
     return toMessage(row ?? {})
+  }
+
+  /** The pid noted as waiting for the session's messages, if any. It may have ended since. */
+  listener(name: string): number | undefined {
+    const pid = this.#get('SELECT listener_pid FROM sessions WHERE name = ?', name)?.[
+      'listener_pid'
+    ]
+    return typeof pid === 'number' ? pid : undefined
   }
 
   /** Makes `pid` the session's only listener. False when a live one already exists. */
