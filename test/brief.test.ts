@@ -191,7 +191,7 @@ test('a move from agy starts Claude only on yes, and says how to go back', async
   assert.equal(existsSync(join(home, 'bus', 'briefs')), false)
   assert.match(
     questions[0] ?? '',
-    /goes to: Anthropic, or the endpoint your settings name\n[\s\S]*old-id\nLast from you: the request\n[\s\S]*secrets included/,
+    /goes to: Anthropic, or an endpoint in your or the project settings\n[\s\S]*old-id\nLast from you: the request\n[\s\S]*secrets included/,
   )
 
   assert.equal((await move(true))?.name, 'api')

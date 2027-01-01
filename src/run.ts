@@ -29,7 +29,9 @@ const TOOLS = { claude: 'Claude Code', agy: 'agy' }
 
 /** Who receives what a session of this account reads. Claude's settings files are not read. */
 export function providerOf({ tool }: Account): string {
-  return tool === 'claude' ? 'Anthropic, or the endpoint your settings name' : "agy's provider"
+  return tool === 'claude'
+    ? 'Anthropic, or an endpoint in your or the project settings'
+    : "agy's provider"
 }
 
 /** Variables that make Claude Code send what it reads somewhere else than to Anthropic. */
@@ -108,7 +110,7 @@ export async function resume(
   // Another tool goes through `resumeFromBrief`, which asks first.
   if (account.tool !== previous.tool) {
     throw new UserError(
-      `"${name}" holds a conversation of ${TOOLS[previous.tool]}, which ${TOOLS[account.tool]} cannot open. To start there with a brief of it: mthop resume ${name} --on ${account.name}`,
+      `"${name}" holds a conversation of ${TOOLS[previous.tool]}, which ${TOOLS[account.tool]} cannot open. To start there with a brief of it: mthop resume ${name} --on ${oneLine(account.name)}`,
     )
   }
   const switched = session.transcript !== null && account.name !== previous.name
@@ -329,7 +331,7 @@ function warnAboutSharedCredentials(account: Account): void {
   const present = SHARED_CREDENTIALS.filter((name) => process.env[name])
   if (account.tool !== 'claude' || present.length === 0) return
   process.stderr.write(
-    `mthop: ${present.join(' and ')} is set, so Claude Code may use it instead of the ${account.name} login.\n`,
+    `mthop: ${present.join(' and ')} is set, so Claude Code may use it instead of the ${oneLine(account.name)} login.\n`,
   )
 }
 

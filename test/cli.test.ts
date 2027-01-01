@@ -200,6 +200,14 @@ const TERMINAL = `data:text/javascript,${encodeURIComponent(
   'process.stdin.isTTY = process.stdout.isTTY = true; process.stdin.setRawMode = () => {}',
 )}`
 
+/** The row that was highlighted each time the question was drawn. */
+function highlighted(output: string): (string | undefined)[] {
+  return output
+    .split('\u001b[1m> ')
+    .slice(1)
+    .map((part) => part.split('\u001b[0m')[0])
+}
+
 test('a move starts nothing on Enter, and starts only on the explicit yes', (t) => {
   const stand = machine(
     t,
@@ -216,12 +224,14 @@ test('a move starts nothing on Enter, and starts only on the explicit yes', (t) 
 
   const refused = answer('\r')
   assert.equal(refused.status, 130, refused.stderr)
+  assert.deepEqual(highlighted(refused.stdout), ['Cancel'])
   assert.doesNotMatch(refused.stdout, /started with a brief/)
   assert.equal(existsSync(join(home, 'bus', 'briefs')), false)
   assert.match(cli('peers').stdout, /api +offline +agy/)
 
   const accepted = answer('\u001b[B\r')
   assert.equal(accepted.status, 0, accepted.stderr)
+  assert.deepEqual(highlighted(accepted.stdout), ['Cancel', 'Start claude-work with the brief'])
   assert.match(accepted.stdout, /started with a brief/)
   assert.match(cli('peers').stdout, /api +offline +claude-work/)
 })

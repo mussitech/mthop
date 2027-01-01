@@ -20,9 +20,10 @@ const ESCAPED = new RegExp(`['\\\\!]|${UNPRINTABLE.source}`, 'gu')
 /**
  * One argument of a command that is shown to be copied. Characters that could act on a terminal are
  * written as their bytes, in the `$'...'` form of bash and zsh, and so are quotes, `\` and `!`.
+ * The last two take that form too: fish and tcsh read them inside plain single quotes.
  */
 export function shellWord(value: string): string {
-  if (value.search(UNPRINTABLE) === -1) return shellQuote(value)
+  if (value.search(UNPRINTABLE) === -1 && !/[\\!]/.test(value)) return shellQuote(value)
   const escaped = value.replace(ESCAPED, (character) =>
     [...Buffer.from(character)].map((byte) => `\\x${byte.toString(16).padStart(2, '0')}`).join(''),
   )
