@@ -117,10 +117,12 @@ being named. The question shows the conversation and the start of your last mess
   Claude Code is not: unless you pass `--dangerous`, mthop gives it no permission to read the brief.
   If you refuse, it is told to say so and stop. mthop removes the folder when the session closes, and
   one left by a killed mthop at the next move.
-- When Claude Code closes before it reports a conversation or sends a message, the name keeps the old
-  one, unless the session was renamed meanwhile. It reports one as soon as it has opened, also when
-  nothing was said. With its hooks turned off it reports none, so the new conversation is then only
-  in its own history.
+- When the new tool closes before it reports a conversation or sends a message, the name keeps the old
+  one, unless the session was renamed meanwhile. The same holds when you start over with `--new`.
+  Claude Code reports one as soon as it has opened, also when nothing was said; with its hooks turned
+  off it reports none. agy reports one only when its agent runs `mthop listen` (or, without mthop's
+  environment variables, another `mthop` command). So a new conversation that was not reported is
+  only in the tool's own history.
 - An agent (`-a`) does not carry over. `--dangerous`, a prompt and arguments after `--` work as in any
   resume.
 - The old conversation is not changed. The name now holds the new one, so mthop prints the command

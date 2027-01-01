@@ -234,9 +234,20 @@ function ownSession(bus: Bus): string {
   if (!name) throw new UserError('This only works inside a session started with "mthop run".')
   const conversation = process.env['ANTIGRAVITY_CONVERSATION_ID']
   if (!process.env['MTHOP_SESSION'] && conversation && bus.session(name).conversation === null) {
-    bus.recordConversation(name, conversation, null)
+    recordAgyConversation(bus, name, conversation)
   }
   return name
+}
+
+/**
+ * Only while the launcher that is running the session still has it: once it has closed, the name may
+ * hold its earlier conversation again, of Claude Code.
+ */
+function recordAgyConversation(bus: Bus, name: string, conversation: string): void {
+  const launcher = process.env['MTHOP_LAUNCHER']
+  const pid = launcher === undefined ? bus.session(name).pid : Number(launcher)
+  // A closed session has pid 0.
+  if (pid > 0) bus.recordConversation(name, conversation, null, undefined, pid)
 }
 
 /** Whether this process belongs to an earlier start of the session, which outlived its launcher. */
@@ -1179,7 +1190,7 @@ async function listenCommand(args: string[]): Promise<void> {
   const name = ownSession(bus)
   if (isLeftover(bus, name)) throw new UserError('This session was started again elsewhere.')
   const conversation = process.env['ANTIGRAVITY_CONVERSATION_ID']
-  if (conversation) bus.recordConversation(name, conversation, null)
+  if (conversation) recordAgyConversation(bus, name, conversation)
   const messages = await listen(bus, name)
   if (messages.length === 0)
     print('Not listening: another listener is active or the session ended.')

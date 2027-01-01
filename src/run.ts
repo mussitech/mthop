@@ -103,7 +103,7 @@ export interface Ended {
   exitCode: number
   /** The launcher was told to stop, for example because the terminal closed. */
   killed: boolean
-  /** Claude Code closed before it reported a conversation, so the name holds its earlier one. */
+  /** The tool closed before it reported a conversation, so the name holds its earlier one. */
   keptEarlier?: boolean
 }
 
@@ -435,10 +435,10 @@ async function launch(
     conversation: session.conversation ?? undefined,
   })
   warnAboutSharedCredentials(account)
-  // Starting over in Claude Code, the earlier conversation goes only once a new one is reported. agy
-  // reports one only if its agent runs `mthop listen`, so no report does not mean it had none.
-  const replaces =
-    account.tool === 'claude' && session.conversation === null && bus.hasConversation(session.name)
+  // Starting over, the earlier conversation goes only once a new one is reported: a name with none
+  // cannot be resumed. agy reports one only if its agent runs `mthop listen` or mthop finds the
+  // session by folder, so it may have had one, which is then only in its own history.
+  const replaces = session.conversation === null && bus.hasConversation(session.name)
   const restore = bus.register(session)
   const forget =
     account.tool === 'agy'
@@ -474,8 +474,10 @@ async function launch(
   // After the record: a killed launcher may have no terminal left, and writing to one can block.
   forget?.(!result.killed)
   if (keptEarlier && !result.killed) {
+    const unreported =
+      account.tool === 'agy' ? " If it had one, it is only in agy's own history." : ''
     process.stderr.write(
-      `mthop: Claude Code closed before it reported a conversation, so "${name}" keeps the earlier one.\n`,
+      `mthop: ${TOOLS[account.tool]} closed before it reported a conversation, so "${name}" keeps the earlier one.${unreported}\n`,
     )
   }
   return { name, keptEarlier, ...result }

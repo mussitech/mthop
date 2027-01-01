@@ -13,7 +13,7 @@ import { test, type TestContext } from 'node:test'
 import type { Account } from '../src/accounts.ts'
 import { MAX_BRIEF_CHARS, readAgyBrief, readBrief } from '../src/brief.ts'
 import { Bus } from '../src/bus.ts'
-import { resumeFromBrief, run } from '../src/run.ts'
+import { closedSession, resumeFromBrief, run } from '../src/run.ts'
 import { introduction } from '../src/prompts.ts'
 import { agyArgs } from '../src/tools/agy.ts'
 import { DataFolder } from '../src/private.ts'
@@ -290,7 +290,7 @@ test('a move to agy changes nothing on no, and on yes says how to go back', posi
   assert.equal(statSync(join(home, 'bus', 'briefs')).mode & 0o777, 0o700)
 })
 
-test('only Claude Code closing with no conversation keeps the old one', posix, async (t) => {
+test('a tool closing with no conversation keeps the old one', posix, async (t) => {
   const home = temporaryDirectory(t)
   const brain = join(home, 'brain')
   agyConversation(brain, 'old-id', [asked(0, 'the request')])
@@ -326,10 +326,12 @@ test('only Claude Code closing with no conversation keeps the old one', posix, a
   bus.recordConversation('api', 'late-id', null, undefined, process.pid)
   assert.deepEqual(bus.session('api'), unchanged)
 
-  // agy may have had a conversation that it did not report, so the old one does not come back.
+  // agy may have had a conversation that it did not report, but a name with none cannot be resumed.
   writeFileSync(join(home, 'agy'), `#!${process.execPath}\n`)
   chmodSync(join(home, 'agy'), 0o755)
   process.env['MTHOP_AGY_BIN'] = join(home, 'none')
+  bus.register(session({ name: 'api', cwd: home, pid: 0, conversation: 'old-id' }))
+  const earlier = bus.session('api')
   await run(bus, {
     ...options,
     account: agy,
@@ -338,7 +340,11 @@ test('only Claude Code closing with no conversation keeps the old one', posix, a
     agent: undefined,
     replace: true,
   })
-  assert.equal(bus.hasConversation('api'), false)
+  assert.deepEqual(closedSession(bus, 'api'), earlier)
+  assert.match(
+    String(stderr.mock.calls.at(-1)?.arguments[0]),
+    /agy closed .* keeps the earlier one\. .* agy's own history/,
+  )
 
   // With its hooks off Claude Code reports nothing, yet it can send, and a reply is not for the old one.
   bus.register(session({ name: 'web', cwd: home, pid: 0, conversation: 'old-id' }))
