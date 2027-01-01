@@ -74,7 +74,9 @@ const MIGRATIONS = [
  *
  * `renames` leads from each name a session had to the one it has now. Triggers keep it, because they
  * also run for an older mthop that renames, starts or forgets sessions without knowing the table.
- * Once a second session takes an old name, `new_name` stays NULL: the name leads nowhere for good.
+ * Once a second session takes an old name, or the session it leads to is removed, `new_name` stays
+ * NULL: the name leads nowhere for good. It is marked, not deleted, because mthop 0.1.7 removes a
+ * session and puts it back when a resume fails, and the name must not become free for another.
  * An old name that leads somewhere is no session's name, and does not outlive that session.
  * A start that replaces a row of the same name does not fire the delete trigger.
  */
@@ -96,7 +98,7 @@ const EXTENSIONS = [
       WHERE NOT EXISTS (SELECT 1 FROM renames WHERE old_name = OLD.name);
   END;
   CREATE TRIGGER IF NOT EXISTS renames_on_removal AFTER DELETE ON sessions BEGIN
-    DELETE FROM renames WHERE new_name = OLD.name;
+    UPDATE renames SET new_name = NULL WHERE new_name = OLD.name;
   END;
 `,
 ]
@@ -476,13 +478,17 @@ export class Bus {
     return toSession(row)
   }
 
-  /** Whether a session was once called `name`, so a new one must not get it unasked. */
-  isOldName(name: string): boolean {
-    return this.#get('SELECT 1 FROM renames WHERE old_name = ?', name) !== undefined
+  /**
+   * Whether `name` is an old name, or old names lead to it. A new session must not get such a name
+   * unasked, because it would receive what is sent to an earlier one.
+   */
+  isInRenames(name: string): boolean {
+    const sql = 'SELECT 1 FROM renames WHERE old_name = ? OR new_name = ?'
+    return this.#get(sql, name, name) !== undefined
   }
 
   /**
-   * The current name of the session once called `name`, or null when more than one used it.
+   * The current name of the session once called `name`, or null when the name is marked.
    * Undefined when it is no old name, or a session has it now.
    */
   #renamed(name: string): string | null | undefined {
@@ -499,8 +505,9 @@ export class Bus {
   #unknown(name: string): string {
     const current = this.#renamed(name)
     let why = ''
-    if (current === null) why = ': more than one session has used that name'
-    else if (current !== undefined) why = `: it was renamed to "${oneLine(current)}"`
+    if (current === null) {
+      why = ': more than one session has used that name, or the one it led to was removed'
+    } else if (current !== undefined) why = `: it was renamed to "${oneLine(current)}"`
     return `No session named "${oneLine(name)}"${why}`
   }
 
@@ -649,7 +656,7 @@ export class Bus {
   startListening(name: string, pid: number): boolean {
     return this.#transaction(() => {
       const row = this.#get('SELECT listener_pid FROM sessions WHERE name = ?', name)
-      if (!row) throw new UserError(`No session named "${name}".`)
+      if (!row) throw new UserError(`${this.#unknown(name)}.`)
       if (row['listener_pid'] !== null && isAlive(integer(row, 'listener_pid'))) return false
       this.#db.prepare('UPDATE sessions SET listener_pid = ? WHERE name = ?').run(pid, name)
       return true

@@ -13,7 +13,7 @@ import {
   pickAccount,
   requireTool,
 } from './accounts.ts'
-import { Bus, EVERYONE, type Message, TERMINAL, toName } from './bus.ts'
+import { assertValidName, Bus, EVERYONE, type Message, TERMINAL, toName } from './bus.ts'
 import { readConfig, writeConfig } from './config.ts'
 import { UserError } from './errors.ts'
 import { offerHandoff, setHandoff } from './handoff.ts'
@@ -36,7 +36,7 @@ import {
   run,
 } from './run.ts'
 import type { LaunchOptions } from './tools/tool.ts'
-import { oneLine, plainWord, visible } from './text.ts'
+import { oneLine, plainWord, safeJson, visible } from './text.ts'
 import { runUpdate } from './update.ts'
 import { type Limit, readUsage } from './usage.ts'
 
@@ -270,19 +270,25 @@ async function askAboutTakenName(
   const terminal = openTerminal()
   const saved = bus.peers().find((peer) => peer.name === name)
   if (!terminal || !saved) return 'refuse'
-  const details = [oneLine(saved.account), saved.agent && `agent ${saved.agent}`, ago(saved.usedAt)]
+  const details = [
+    oneLine(saved.account),
+    saved.agent && `agent ${oneLine(saved.agent)}`,
+    ago(saved.usedAt),
+  ]
   const title = [
     `"${name}" already has a conversation (${details.filter(Boolean).join(', ')})`,
     ...(saved.lastText ? [`Last: ${saved.lastText.slice(0, 70)}`] : []),
   ]
   // Claude Code keeps a conversation's agent when it resumes it, whatever --agent says.
   const otherAgent = (agent ?? null) !== saved.agent
-  const keeps = otherAgent ? ` with ${saved.agent ? `agent ${saved.agent}` : 'no agent'}` : ''
+  const keeps = otherAgent
+    ? ` with ${saved.agent ? `agent ${oneLine(saved.agent)}` : 'no agent'}`
+    : ''
   const moves =
     account.name === saved.account
       ? ''
       : ` on ${oneLine(account.name)}, which receives its whole history`
-  const starts = otherAgent && agent ? ` with agent ${agent}` : ''
+  const starts = otherAgent && agent ? ` with agent ${oneLine(agent)}` : ''
   const restart = {
     value: 'replace',
     label: `Start a new one${starts}, and leave the old one in its history`,
@@ -570,7 +576,7 @@ async function monitorCommand(args: string[]): Promise<number> {
   try {
     if (values.json) {
       const snapshot = await collector.collect(window)
-      print(JSON.stringify(snapshot))
+      print(safeJson(snapshot))
       return 0
     }
     if (oneShot) {
@@ -608,7 +614,7 @@ function peersCommand(args: string[]): void {
   if (values.json) {
     // Agents read this, so it leaves out what other sessions said and where that is saved.
     const list = peers.map(({ name, status, account, cwd }) => ({ name, status, account, cwd }))
-    print(JSON.stringify(list))
+    print(safeJson(list))
     return
   }
   const self = currentSession(bus)
@@ -628,6 +634,8 @@ function renameCommand(args: string[]): void {
   const bus = openBus()
   const { account } = bus.session(from)
   const tool = accounts().find(({ name }) => name === account)?.tool
+  // Checked before it is repeated in the advice below.
+  assertValidName(to)
   // Its own title would rename it back. agy also makes up titles, so those are not followed.
   if (tool !== 'agy' && bus.isOnline(from)) {
     throw new UserError(
@@ -774,7 +782,7 @@ function logCommand(args: string[]): void {
   const limit = Number(values.limit)
   if (!Number.isInteger(limit) || limit < 1) throw new UserError('--limit takes a whole number.')
   const messages = openBus().history(limit)
-  if (values.json) print(JSON.stringify(messages))
+  if (values.json) print(safeJson(messages))
   else for (const message of messages) print(logLine(message))
 }
 
@@ -957,6 +965,6 @@ try {
   process.exitCode = await main(process.argv.slice(2))
 } catch (error) {
   if (!isUsageError(error)) throw error
-  process.stderr.write(`mthop: ${error.message}\n`)
+  process.stderr.write(`mthop: ${visible(error.message)}\n`)
   process.exitCode = 1
 }

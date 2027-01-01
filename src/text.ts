@@ -7,6 +7,17 @@ export function visible(text: string): string {
   return text.replace(/\r\n?|[\u2028\u2029]/g, '\n').replace(HIDDEN, '')
 }
 
+/** What JSON.stringify leaves as it is, though it can act on a terminal or reorder the text. */
+const UNSAFE_IN_JSON = /[\u007f-\u009f\u061c\u200e\u200f\u202a-\u202e\u2066-\u2069]/g
+
+/** JSON that is safe to show in a terminal and parses to the same value. */
+export function safeJson(value: unknown): string {
+  return JSON.stringify(value).replace(
+    UNSAFE_IN_JSON,
+    (character) => `\\u${character.charCodeAt(0).toString(16).padStart(4, '0')}`,
+  )
+}
+
 /** One argument of a shell command, taken literally. */
 export function shellQuote(value: string): string {
   return `'${value.replaceAll("'", "'\\''")}'`

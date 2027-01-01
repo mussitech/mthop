@@ -64,11 +64,11 @@ function resolveProject(project: string): string {
   return realpathSync(directory)
 }
 
-/** `<project>-<account>`, with a number when that name is taken or was one. */
+/** `<project>-<account>`, with a number when that name is taken or takes part in a rename. */
 export function defaultName(bus: Bus, directory: string, account: string): string {
   const base = toName(`${basename(directory)}-${account}`, 60)
   let name = base
-  const taken = () => bus.isOnline(name) || bus.hasConversation(name) || bus.isOldName(name)
+  const taken = () => bus.isOnline(name) || bus.hasConversation(name) || bus.isInRenames(name)
   for (let count = 2; taken(); count++) name = `${base}-${count}`
   return name
 }

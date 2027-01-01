@@ -226,7 +226,7 @@ test('an old name leads through renames, and a session that takes it comes first
   assert.throws(() => bus.send('a', 'c', 'gone'), /more than one session/)
   assert.equal(bus.send('a', 'd', 'still').recipient, 'e')
   bus.forget(['e'])
-  assert.throws(() => bus.send('a', 'd', 'gone'), /No session named "d"\./)
+  assert.throws(() => bus.send('a', 'd', 'gone'), /"d": .* was removed/)
 })
 
 test('an old name that a second session takes leads to neither', (t) => {
@@ -254,6 +254,8 @@ test('a failed resume keeps the old names, and an automatic name takes none', (t
   assert.equal(bus.isOnline('backend'), false)
   assert.equal(bus.send('a', 'app-claude', 'kept').recipient, 'backend')
   assert.equal(defaultName(bus, '/projects/app', 'claude'), 'app-claude-2')
+  bus.rename('backend', 'web-claude')
+  assert.equal(defaultName(bus, '/projects/web', 'claude'), 'web-claude-2')
 })
 
 test('a version 5 bus gains old names, which an older mthop cannot leave stale', (t) => {
@@ -282,13 +284,21 @@ test('a version 5 bus gains old names, which an older mthop cannot leave stale',
   assert.equal(bus.send('a', 'b', 'follows').recipient, 'web')
   db.exec(`DELETE FROM sessions WHERE name = 'web';
     INSERT OR REPLACE INTO sessions (name, account, cwd, pid) VALUES ('web', 'claude', '/', 0)`)
-  assert.throws(() => bus.send('a', 'b', 'to a stranger'), /No session named "b"\./)
+  assert.throws(() => bus.send('a', 'b', 'to a stranger'), /"b": .* was removed/)
 
   // Two sessions in a row go by "web", the second started and renamed as 0.1.7 does.
   db.exec(`UPDATE sessions SET name = 'api' WHERE name = 'web';
     INSERT OR REPLACE INTO sessions (name, account, cwd, pid) VALUES ('web', 'claude', '/', 0);
     UPDATE sessions SET name = 'app' WHERE name = 'web'`)
   assert.throws(() => bus.send('a', 'web', 'which one'), /more than one session/)
+
+  // A failed resume in 0.1.7 removes the row and puts it back; another session then takes the old name.
+  db.exec(`UPDATE sessions SET name = 'docs' WHERE name = 'app';
+    DELETE FROM sessions WHERE name = 'docs';
+    INSERT INTO sessions (name, account, cwd, pid) VALUES ('docs', 'claude', '/', 0);
+    INSERT OR REPLACE INTO sessions (name, account, cwd, pid) VALUES ('app', 'claude', '/', 0);
+    UPDATE sessions SET name = 'site' WHERE name = 'app'`)
+  assert.throws(() => bus.send('a', 'app', 'to a stranger'), /more than one session/)
 })
 
 test('forgetting is all or nothing, and a new session with the name inherits nothing', (t) => {
