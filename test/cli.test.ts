@@ -518,7 +518,11 @@ function highlighted(output: string): (string | undefined)[] {
 function movingFromAgy(t: TestContext) {
   const stand = machine(
     t,
-    `if (process.argv.some((arg) => arg.startsWith('--add-dir='))) console.log('started with a brief')`,
+    `if (!/Read the file \\S+/.test(process.argv.at(-1))) process.exit(1)
+    const { DatabaseSync } = require('node:sqlite')
+    new DatabaseSync(require('node:path').join(process.env.MTHOP_HOME, 'bus.db'))
+      .exec("UPDATE sessions SET conversation = 'new-id'")
+    console.log('started with a brief')`,
   )
   agySession(stand)
   const answer = (input: string) =>

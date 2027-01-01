@@ -431,7 +431,8 @@ function briefQuestion(
 /**
  * Reopens a session that stopped at a limit where the user chooses, as often as that happens.
  * Like any resume, it starts without the earlier `--dangerous` and tool arguments. The hooks of
- * `--merge-settings` stay, as they were read when the command started.
+ * `--merge-settings` stay, as they were read when the command started. A limit of a conversation
+ * that was kept because the new one never began is not this run's, so nothing is offered for it.
  */
 async function followHandoffs(
   bus: Bus,
@@ -439,7 +440,7 @@ async function followHandoffs(
   hooks: UserHooks | undefined,
 ): Promise<number> {
   let ended = first
-  while (!ended.killed) {
+  while (!ended.killed && !ended.keptEarlier) {
     const target = await offerHandoff(
       bus,
       ended.name,

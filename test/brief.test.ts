@@ -215,7 +215,8 @@ test('a move from agy starts Claude only on yes, and says how to go back', posix
   assert.equal(report.home, join(home, '.claude-a'))
   assert.match(report.brief, /### User\n\n> the request/)
   const folder = dirname(report.file)
-  assert.deepEqual(report.args.slice(-5, -1), [`--add-dir=${folder}`, '--model', 'x', '--'])
+  assert.deepEqual(report.args.slice(-4, -1), ['--model', 'x', '--'])
+  assert.doesNotMatch(report.args.join('\n'), /^--add-dir/m)
   assert.match(report.args.at(-1) ?? '', /Then, from your user: go on$/)
   for (const flag of ['--resume', '--agent', '--dangerously-skip-permissions']) {
     assert.equal(report.args.includes(flag), false)
@@ -289,6 +290,40 @@ test('a move to agy changes nothing on no, and on yes says how to go back', posi
   assert.equal(statSync(join(home, 'bus', 'briefs')).mode & 0o777, 0o700)
 })
 
+test('a tool that closes before it has a conversation keeps the old one', posix, async (t) => {
+  const home = temporaryDirectory(t)
+  const brain = join(home, 'brain')
+  agyConversation(brain, 'old-id', [asked(0, 'the request')])
+  // Stands in for a Claude Code that is refused at its first dialog.
+  writeFileSync(join(home, 'claude'), `#!${process.execPath}\nprocess.exitCode = 1`)
+  chmodSync(join(home, 'claude'), 0o755)
+  // Each test file runs in its own process, so these need no restoring.
+  process.env['PATH'] = [home, process.env['PATH']].join(delimiter)
+  process.env['MTHOP_AGY_BRAIN'] = brain
+  const bus = new Bus(DataFolder.resolve(join(home, 'bus')))
+  t.after(() => {
+    bus.close()
+  })
+  bus.register(session({ name: 'api', account: 'agy', cwd: home, pid: 0, conversation: 'old-id' }))
+  const unchanged = bus.session('api')
+  const accounts: Account[] = [
+    { name: 'claude-a', tool: 'claude', home: join(home, '.claude-a') },
+    { name: 'agy', tool: 'agy', home: undefined },
+  ]
+  const options = { dangerous: false, prompt: undefined, extraArgs: [] }
+  const stderr = t.mock.method(process.stderr, 'write', () => true)
+
+  const ended = await resumeFromBrief(bus, 'api', accounts, 'claude-a', options, () =>
+    Promise.resolve(true),
+  )
+  assert.equal(ended?.exitCode, 1)
+  assert.deepEqual(bus.session('api'), unchanged)
+  assert.equal(bus.isOnline('api'), false)
+  const told = String(stderr.mock.calls.at(-1)?.arguments[0])
+  assert.match(told, /closed before it had a conversation, so "api" keeps its agy one/)
+  assert.doesNotMatch(told, /--new/)
+})
+
 test('the cleanup of briefs removes what mthop left, not a folder of yours', posix, async (t) => {
   const home = temporaryDirectory(t)
   const brain = join(home, 'brain')
@@ -338,11 +373,15 @@ test(
     const brain = join(home, 'brain')
     agyConversation(brain, 'old-id', [asked(0, 'the request')])
     const log = join(home, 'bus', 'moved.log')
-    // Stands in for Claude Code: puts a folder where the log was, which no one can append to.
+    // Stands in for Claude Code: reports a conversation, then puts a folder where the log was, which
+    // no one can append to.
     writeFileSync(
       join(home, 'claude'),
       `#!${process.execPath}
     const fs = require('node:fs'), log = ${JSON.stringify(log)}
+    const { DatabaseSync } = require('node:sqlite')
+    new DatabaseSync(${JSON.stringify(join(home, 'bus', 'bus.db'))})
+      .exec("UPDATE sessions SET conversation = 'new-id'")
     fs.rmSync(log)
     fs.mkdirSync(log)
     process.exitCode = 3`,

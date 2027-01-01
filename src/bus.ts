@@ -300,7 +300,10 @@ export class Bus {
     this.#db.close()
   }
 
-  /** Returns how to put back what the name held, for a session whose tool could not start. */
+  /**
+   * Returns how to put back what the name held, closed, for a session whose tool could not start or
+   * closed without a conversation. Messages are not touched.
+   */
   register(session: Session): () => void {
     const previous = this.#transaction(() => {
       const row = this.#get('SELECT * FROM sessions WHERE name = ?', session.name)
@@ -338,12 +341,14 @@ export class Bus {
         this.#db.prepare('DELETE FROM sessions WHERE name = ?').run(name)
         return
       }
+      // It was not running. Its old pid may be this launcher's by now, which would show it online.
+      const closed = { ...previous, pid: 0, listener_pid: null }
       // Replacing fires no delete trigger, so the old names that lead here stay.
-      const columns = Object.keys(previous)
+      const columns = Object.keys(closed)
       const slots = columns.map(() => '?').join(', ')
       this.#db
         .prepare(`INSERT OR REPLACE INTO sessions (${columns.join(', ')}) VALUES (${slots})`)
-        .run(...Object.values(previous))
+        .run(...Object.values(closed))
     })
   }
 

@@ -76,7 +76,8 @@ mthop puts the copy in the other profile before that question, so it stays there
   see below.
 - A name holds one conversation. When you `mthop run` a name that has one, it asks whether to continue it
   or to start a new one. A conversation keeps its agent: to change the agent, start a new one. `--new` starts a new one without asking.
-  The older conversation is then only in the tool's own history.
+  The older conversation is then only in the tool's own history. If the tool closes before the new one
+  begins, the name keeps the older one.
 
 ## Between Claude Code and agy
 
@@ -110,8 +111,11 @@ being named. The question shows the conversation and the start of your last mess
   that mthop does not know, such as a recording in your message, nothing is started.
 - A conversation that itself started from a brief carries only what was said in it, not the brief.
 - The brief is in a folder of its own under `~/.mthop/briefs`, readable only by you, while the new
-  session is open. The tool is started with `--add-dir` for that folder alone, so that it may read it.
-  mthop removes it when the session closes, and one left by a killed mthop at the next move.
+  session is open. agy is started with `--add-dir` for that folder alone, so that it may read it.
+  Claude Code is not: its permission mode decides, and it may ask you once to read the brief. If you
+  refuse, it says so and stops. mthop removes the folder when the session closes, and one left by a
+  killed mthop at the next move.
+- A tool that closes before it has a conversation changes nothing: the name keeps the old one.
 - An agent (`-a`) does not carry over. `--dangerous`, a prompt and arguments after `--` work as in any
   resume.
 - The old conversation is not changed. The name now holds the new one, so mthop prints the command
