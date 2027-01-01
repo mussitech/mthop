@@ -1013,7 +1013,7 @@ function inboxCommand(args: string[]): void {
   })
   // Filled with what this run alone took from the mailbox.
   let taken: number[] = []
-  let bus: Bus | undefined
+  let bus: Bus | undefined = undefined
   // A reader that has gone, as in a pipe to a program that ended, gets no stack trace, and what it
   // was not given is new again. Only this run had these, so no other reader saw them meanwhile.
   process.stdout.once('error', () => {
