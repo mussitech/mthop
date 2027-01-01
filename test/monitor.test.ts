@@ -35,7 +35,8 @@ const MIB = 1024 ** 2
 
 test('bus.monitorStats counts pending messages and overdue unanswered asks', (t) => {
   const bus = busWithTwoSessions(t)
-  const q1 = bus.ask('a', 'b', 'overdue question', 10)
+  // Due before it is asked, so that the reminder needs no wait.
+  const q1 = bus.ask('a', 'b', 'overdue question', -1)
   const q2 = bus.ask('a', 'b', 'answered question', 10)
   bus.ask('b', 'a', 'not due yet', 60_000)
   bus.reply('b', q2.id, 'here is the answer')
@@ -46,6 +47,12 @@ test('bus.monitorStats counts pending messages and overdue unanswered asks', (t)
   assert.deepEqual(stats.get('a'), { pending: 2, overdueAsks: 1 })
   // b received: q1 + q2 + "extra pending" = 3 pending.
   assert.deepEqual(stats.get('b'), { pending: 3, overdueAsks: 0 })
+
+  // The reminder is one more message for a, and answers nothing.
+  bus.remind('a')
+  assert.deepEqual(bus.monitorStats(q1.sentAt + 5000).get('a'), { pending: 3, overdueAsks: 1 })
+  bus.closeQuestions('a', [q1.id])
+  assert.deepEqual(bus.monitorStats(q1.sentAt + 5000).get('a'), { pending: 3, overdueAsks: 0 })
 })
 
 test('pricing and context limits match Claude, Gemini and fallback models', () => {

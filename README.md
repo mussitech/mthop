@@ -113,6 +113,21 @@ be combined with a prompt in words. The tool itself still interprets it: a leadi
 command there. Without `--prompt`, the words that are not options are the prompt (after the session
 name, unless `--session` gave it).
 
+What `mthop resume <name> --on <account>` does:
+
+| Case                                                                                                                                               | Result                                                                                                                       |
+| -------------------------------------------------------------------------------------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------- |
+| Account of the same tool                                                                                                                           | mthop continues without asking, and the account receives the conversation. After a change of account, Claude Code asks first |
+| Account of the other tool                                                                                                                          | Asks in the terminal before a [brief](docs/accounts.md#between-claude-code-and-agy) is sent, and refuses without a terminal  |
+| Unknown session or account, session open or with no saved conversation, project folder or tool missing, conversation that cannot be copied or read | Refused                                                                                                                      |
+| Run inside a session                                                                                                                               | Refused                                                                                                                      |
+
+It exits with 130 when you cancel, and with 1 when it refuses, with the reason on stderr. Otherwise
+the exit code is the tool's, which can also be 1 or 130. To check before it, read `resumable` in
+`mthop peers --json`: it covers the saved conversation, closed state, own account, tool and project
+folder of the session, not the account given to `--on` or whether the conversation can be copied or
+read.
+
 `run` has no `--prompt`, so a program must not pass it text from others as plain words: words that
 look like options are read as options, also after `--`, where they go to the tool.
 
