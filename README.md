@@ -28,7 +28,8 @@ mthop connects them, and lets a conversation hop from one account to another.
 
 ## Install
 
-Needs Node.js 24.15 or newer, on macOS or Linux.
+Needs Node.js 24.15 or newer, on macOS or Linux. Windows is supported too, as new and less tested,
+with the same command.
 
 ```sh
 npm install -g mthop

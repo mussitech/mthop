@@ -1,7 +1,9 @@
 /**
  * Wakes a waiting listener as soon as there is something for it. A ring is only a hint to look at
- * the bus: nothing travels over the socket, and a listener that hears none still looks in time.
+ * the bus: nothing travels over the socket, on Windows a named pipe, and a listener that hears
+ * none still looks in time.
  */
+import { createHash } from 'node:crypto'
 import {
   chmodSync,
   type FSWatcher,
@@ -12,6 +14,7 @@ import {
   watch,
   type Stats,
 } from 'node:fs'
+import { open } from 'node:fs/promises'
 import { connect, createServer, type Server } from 'node:net'
 import { join } from 'node:path'
 import type { Bus } from './bus.ts'
@@ -40,10 +43,18 @@ export interface Doorbell {
   close(): void
 }
 
-/** The one place that decides where a listener is reached. Null when it cannot be. */
-function address(directory: string, pid: number): string | null {
-  // There is no socket on Windows yet: listeners there watch the bus and look in time.
-  if (process.platform === 'win32') return null
+/**
+ * The one place that decides where a listener is reached. Null when it cannot be.
+ *
+ * Pipe names are shared by everyone on a Windows machine, so the name tells data folders apart,
+ * in any letter case. Another user who takes the name first leaves the listener without a pipe,
+ * and one who connects to it causes a look.
+ */
+export function address(directory: string, pid: number): string | null {
+  if (process.platform === 'win32') {
+    const folder = createHash('sha256').update(directory.toLowerCase()).digest('hex').slice(0, 32)
+    return `\\\\.\\pipe\\mthop-${folder}-${pid}`
+  }
   const path = join(directory, WAKE_FOLDER, `${pid}.sock`)
   return Buffer.byteLength(path) > MAX_PATH_BYTES ? null : path
 }
@@ -134,13 +145,33 @@ function serve(path: string, onRing: () => void): Promise<Server | undefined> {
   })
 }
 
-/** This process's socket. Undefined where there can be none, such as in some sandboxes. */
+/**
+ * Opens and closes a pipe. A connection of `node:net` would wait up to 30 seconds for a busy one,
+ * and keep the sender alive that long. Opened only to read, so that the sender can send nothing,
+ * and so cannot be impersonated by whoever serves the pipe.
+ */
+async function knockPipe(path: string): Promise<void> {
+  const pipe = await open(path, 'r')
+  await pipe.close()
+}
+
+/** This process's socket or pipe. Undefined where there can be none, such as in some sandboxes. */
 async function openSocket(
   directory: string,
   onRing: () => void,
 ): Promise<(() => void) | undefined> {
   const path = address(directory, process.pid)
   if (!path) return undefined
+  // A pipe leaves no file, so there is no folder to make, protect or sweep.
+  if (process.platform === 'win32') {
+    const pipe = await serve(path, onRing)
+    return (
+      pipe &&
+      (() => {
+        pipe.close()
+      })
+    )
+  }
   const folder = join(directory, WAKE_FOLDER)
   try {
     mkdirSync(folder, { recursive: true, mode: 0o700 })
@@ -255,8 +286,10 @@ export async function ring(bus: Bus, recipient: string): Promise<void> {
     if (pid === undefined) return
     const directory = bus.folder.path
     const path = address(directory, pid)
-    if (path && isOwnFolder(join(directory, WAKE_FOLDER)) && entry(path)?.isSocket())
-      await knock(path)
+    if (!path) return
+    // Not looked at first: a look at a pipe would itself connect to it.
+    if (process.platform === 'win32') await knockPipe(path)
+    else if (isOwnFolder(join(directory, WAKE_FOLDER)) && entry(path)?.isSocket()) await knock(path)
   } catch {
     // The message is already on the bus.
   }

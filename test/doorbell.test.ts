@@ -7,7 +7,7 @@ import { join } from 'node:path'
 import { test, type TestContext } from 'node:test'
 import { setImmediate as nextTurn } from 'node:timers/promises'
 import { Bus } from '../src/bus.ts'
-import { openDoorbell, ring } from '../src/doorbell.ts'
+import { address, openDoorbell, ring } from '../src/doorbell.ts'
 import { listen } from '../src/listen.ts'
 import { DataFolder } from '../src/private.ts'
 import { deadPid, session, temporaryDirectory } from './helpers.ts'
@@ -15,9 +15,9 @@ import { deadPid, session, temporaryDirectory } from './helpers.ts'
 /** Far beyond the time limit of a test, so that only a wake-up can end the wait. */
 const NEVER_MS = 600_000
 const LIMIT = { timeout: 30_000 }
-const SOCKET = {
+const SOCKET_FILE = {
   ...LIMIT,
-  skip: process.platform === 'win32' && 'there is no socket on Windows yet',
+  skip: process.platform === 'win32' && 'a pipe on Windows leaves no file',
 }
 
 function busIn(t: TestContext) {
@@ -51,15 +51,17 @@ async function leftover(t: TestContext, folder: string): Promise<string> {
   return join(folder, `${String(child.pid)}.sock`)
 }
 
-test('a ring wakes the listener, even one that came before it waited', SOCKET, async (t) => {
+test('a ring wakes the listener, even one that came before it waited', LIMIT, async (t) => {
   const { bus, directory } = busIn(t)
   bus.startListening('b', process.pid)
   const doorbell = await openDoorbell(bus.folder)
   t.after(() => {
     doorbell.close()
   })
-  assert.equal(permissions(join(directory, 'wake')), 0o700)
-  assert.equal(permissions(join(directory, 'wake', `${process.pid}.sock`)), 0o600)
+  if (process.platform !== 'win32') {
+    assert.equal(permissions(join(directory, 'wake')), 0o700)
+    assert.equal(permissions(join(directory, 'wake', `${process.pid}.sock`)), 0o600)
+  }
   // Nothing is written to the bus from here on, so only the socket can end the waits.
   const events = t.mock.method(Server.prototype, 'emit')
   await ring(bus, 'b')
@@ -104,7 +106,7 @@ test('a listener receives what a sender that does not ring committed', WATCH, as
   assert.equal(existsSync(join(directory, 'wake', `${process.pid}.sock`)), false)
 })
 
-test('removes only the sockets that dead listeners left', SOCKET, async (t) => {
+test('removes only the sockets that dead listeners left', SOCKET_FILE, async (t) => {
   const { bus, directory } = busIn(t)
   const folder = join(directory, 'wake')
   mkdirSync(folder)
@@ -126,3 +128,13 @@ test('removes only the sockets that dead listeners left', SOCKET, async (t) => {
   assert.equal(existsSync(answering), true)
   assert.equal(existsSync(notASocket), true)
 })
+
+test(
+  'on Windows, two data folders have their own pipes, and one folder has one in any letter case',
+  { skip: process.platform !== 'win32' && 'only Windows reaches a listener by a name' },
+  () => {
+    const first = address('C:\\Users\\ana\\.mthop', 7)
+    assert.equal(address('c:\\users\\ANA\\.MTHOP', 7), first)
+    assert.notEqual(address('C:\\Users\\ana\\other', 7), first)
+  },
+)

@@ -51,7 +51,5 @@ jobs:
         with:
           node-version: ${{ matrix.node }}
           cache: npm
-      # package.json does not declare win32 yet, so npm would refuse to install here.
-      - run: npm pkg delete os
       - run: npm ci
       - run: npm run check

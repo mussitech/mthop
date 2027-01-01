@@ -12,6 +12,15 @@ public issue. Only the latest version gets fixes.
 waiting session opens a local Unix socket in the data folder's `wake`, reachable only by your user,
 and no message travels over it. On those systems, mthop follows `MTHOP_HOME`, or `~/.mthop`, if it
 is a link, so it must lead to a folder that only you control.
+
+On Windows, mthop keeps its data only inside your user folder and relies on the access Windows gives
+it (you, SYSTEM and Administrators). It does not read or change permissions, so sharing you add there
+also applies to mthop's data. Neither does it cover a volume mounted inside your user folder, or a
+folder moved there with its old permissions. A waiting session opens a named pipe, which carries no
+content: another user who takes its name first, or connects to it, can at most cause an extra look at
+the bus or leave the session to its check every second. In agy, cmd.exe reads the arguments of
+`mthop` again, so `&` or `%` in them can run or expand there: pass such text on stdin, with `-`.
+
 The commands that start sessions, switch accounts,
 sign in, delete a session, install updates (`mthop update`), or terminate a process in
 `mthop monitor` (`k`) refuse to run inside a session. That stops an agent that may only run mthop,
