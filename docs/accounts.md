@@ -76,10 +76,8 @@ mthop puts the copy in the other profile before that question, so it stays there
   see below.
 - A name holds one conversation. When you `mthop run` a name that has one, it asks whether to continue it
   or to start a new one. A conversation keeps its agent: to change the agent, start a new one. `--new` starts a new one without asking.
-  The older conversation is then only in the tool's own history. It stays under the name when Claude
-  Code closes before it reports a conversation or sends a message, unless the session was renamed
-  meanwhile. Claude Code reports one as soon as it has opened, also when nothing was said. With its
-  hooks turned off it reports none, so the new conversation is then only in its own history.
+  The older conversation is then only in the tool's own history. If the new tool closes early, the
+  name may keep it: see [Between Claude Code and agy](#between-claude-code-and-agy).
 
 ## Between Claude Code and agy
 
@@ -121,8 +119,8 @@ being named. The question shows the conversation and the start of your last mess
   one, unless the session was renamed meanwhile. The same holds when you start over with `--new`.
   Claude Code reports one as soon as it has opened, also when nothing was said; with its hooks turned
   off it reports none. agy reports one only when its agent runs `mthop listen` (or, without mthop's
-  environment variables, another `mthop` command). So a new conversation that was not reported is
-  only in the tool's own history.
+  environment variables, `mthop ask`, `reply`, `asks` or `close`). So a new conversation that was
+  not reported is only in the tool's own history.
 - An agent (`-a`) does not carry over. `--dangerous`, a prompt and arguments after `--` work as in any
   resume.
 - The old conversation is not changed. The name now holds the new one, so mthop prints the command
